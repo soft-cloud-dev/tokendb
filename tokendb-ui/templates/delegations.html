@@ -1,0 +1,288 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Delegation Explorer{{if .Query}}: <span class="mono">{{.Query}}</span>{{end}}</h1>
+  <span class="page-meta">
+    {{if .Result.Summary.Available}}
+      {{fmtInt64 .Result.Summary.TotalHandles}} handles &middot; {{.Result.Summary.FreshZones}}/{{len .Result.Summary.Zones}} fresh zones
+    {{else}}
+      Local delegations.db not loaded (Unknown coverage)
+    {{end}}
+  </span>
+</div>
+
+<div class="card">
+  <search>
+    <form action="/delegations" method="get" aria-labelledby="deleg-search-title">
+      <h2 id="deleg-search-title" style="margin-bottom: 12px;">Candidate &amp; Delegation Search</h2>
+      <div class="form-row">
+        <div class="field grow">
+          <label for="deleg-q">Token(s) or domain label</label>
+          <input id="deleg-q" name="q" type="text" value="{{.Query}}"
+                 placeholder="e.g. cn + web, cloud tech, cnweb, münchen"
+                 autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="del_status">Delegation status</label>
+          <select id="del_status" name="del_status">
+            <option value="all" {{if eq .FilterRaw.Status "all"}}selected{{end}}>All statuses</option>
+            <option value="delegated" {{if eq .FilterRaw.Status "delegated"}}selected{{end}}>Delegated</option>
+            <option value="not_observed" {{if eq .FilterRaw.Status "not_observed"}}selected{{end}}>Not observed</option>
+            <option value="unknown" {{if eq .FilterRaw.Status "unknown"}}selected{{end}}>Unknown</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="deleg-sort">Rank / Sort</label>
+          <select id="deleg-sort" name="sort">
+            <option value="rank" {{if eq .FilterRaw.Sort "rank"}}selected{{end}}>Zones &amp; lexical cost</option>
+            <option value="zones_desc" {{if eq .FilterRaw.Sort "zones_desc"}}selected{{end}}>Delegated zones (high-low)</option>
+            <option value="zones_asc" {{if eq .FilterRaw.Sort "zones_asc"}}selected{{end}}>Delegated zones (low-high)</option>
+            <option value="cost_asc" {{if eq .FilterRaw.Sort "cost_asc"}}selected{{end}}>Lexical cost (low-high)</option>
+            <option value="cost_desc" {{if eq .FilterRaw.Sort "cost_desc"}}selected{{end}}>Lexical cost (high-low)</option>
+            <option value="alpha_asc" {{if eq .FilterRaw.Sort "alpha_asc"}}selected{{end}}>Alphabetical (A-Z)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="deleg-limit">Max rows</label>
+          <select id="deleg-limit" name="limit">
+            <option value="50" {{if eq .Limit 50}}selected{{end}}>50</option>
+            <option value="100" {{if eq .Limit 100}}selected{{end}}>100</option>
+            <option value="200" {{if eq .Limit 200}}selected{{end}}>200</option>
+            <option value="500" {{if eq .Limit 500}}selected{{end}}>500</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-row" style="margin-top: 10px;">
+        <div class="field">
+          <label>Zone count</label>
+          <div class="range-pair">
+            <input name="min_zones" type="text" inputmode="numeric" value="{{.FilterRaw.MinZones}}" placeholder="min" aria-label="Minimum delegated zones" style="width: 72px;">
+            <span class="muted">&mdash;</span>
+            <input name="max_zones" type="text" inputmode="numeric" value="{{.FilterRaw.MaxZones}}" placeholder="max" aria-label="Maximum delegated zones" style="width: 72px;">
+          </div>
+        </div>
+        <div class="field">
+          <label>Token count</label>
+          <div class="range-pair">
+            <input name="min_tokens" type="text" inputmode="numeric" value="{{.FilterRaw.MinTokens}}" placeholder="min" aria-label="Minimum tokens" style="width: 72px;">
+            <span class="muted">&mdash;</span>
+            <input name="max_tokens" type="text" inputmode="numeric" value="{{.FilterRaw.MaxTokens}}" placeholder="max" aria-label="Maximum tokens" style="width: 72px;">
+          </div>
+        </div>
+        <div class="field">
+          <label>Lexical cost (milli or nats)</label>
+          <div class="range-pair">
+            <input name="min_cost" type="text" value="{{.FilterRaw.MinCost}}" placeholder="e.g. 5.0" aria-label="Minimum lexical cost" style="width: 88px;">
+            <span class="muted">&mdash;</span>
+            <input name="max_cost" type="text" value="{{.FilterRaw.MaxCost}}" placeholder="e.g. 22.0" aria-label="Maximum lexical cost" style="width: 88px;">
+          </div>
+        </div>
+        <div class="field">
+          <label for="deleg-prefix">Prefix</label>
+          <input id="deleg-prefix" name="prefix" type="text" value="{{.FilterRaw.Prefix}}" placeholder="e.g. cloud"
+                 autocorrect="off" autocapitalize="none" spellcheck="false" style="width: 118px;">
+        </div>
+        <div class="field">
+          <label for="deleg-suffix">Suffix</label>
+          <input id="deleg-suffix" name="suffix" type="text" value="{{.FilterRaw.Suffix}}" placeholder="e.g. web"
+                 autocorrect="off" autocapitalize="none" spellcheck="false" style="width: 118px;">
+        </div>
+      </div>
+
+      {{if gt (len .Result.Summary.Zones) 0}}
+      <div class="zone-filter-grid" style="margin-top: 12px;">
+        <fieldset class="zone-fieldset">
+          <legend>Include delegated zones</legend>
+          <div class="zone-checks">
+            {{range .Result.Summary.Zones}}
+            <label class="zone-check">
+              <input type="checkbox" name="inc_zone" value="{{.Zone}}" {{if hasZone $.FilterRaw.IncludeZonesSet .Zone}}checked{{end}}>
+              <span>.{{.Zone}}</span>
+            </label>
+            {{end}}
+            <select name="inc_mode" aria-label="Include zone match mode" style="padding: 4px 8px; font-size: 12px;">
+              <option value="any" {{if ne .FilterRaw.IncludeMode "all"}}selected{{end}}>Any selected</option>
+              <option value="all" {{if eq .FilterRaw.IncludeMode "all"}}selected{{end}}>All selected</option>
+            </select>
+          </div>
+        </fieldset>
+        <fieldset class="zone-fieldset">
+          <legend>Exclude delegated zones</legend>
+          <div class="zone-checks">
+            {{range .Result.Summary.Zones}}
+            <label class="zone-check">
+              <input type="checkbox" name="exc_zone" value="{{.Zone}}" {{if hasZone $.FilterRaw.ExcludeZonesSet .Zone}}checked{{end}}>
+              <span>.{{.Zone}}</span>
+            </label>
+            {{end}}
+          </div>
+        </fieldset>
+      </div>
+      {{end}}
+
+      <div class="form-row" style="margin-top: 12px;">
+        <button class="btn" type="submit">Explore Delegations</button>
+        <a class="btn btn-secondary" href="/delegations">Reset</a>
+      </div>
+    </form>
+  </search>
+  <div class="examples">
+    <span>Examples:</span>
+    <a class="chip" href="/delegations?q=cn+%2B+web">cn + web</a>
+    <a class="chip" href="/delegations?q=cloud+tech">cloud + tech</a>
+    <a class="chip" href="/delegations?q=web&del_status=delegated">web (delegated)</a>
+    <a class="chip" href="/delegations?q=cloud&del_status=not_observed">cloud (not observed)</a>
+    <a class="chip" href="/delegations?inc_zone=com&exc_zone=net&min_zones=1&sort=cost_asc">in .com, not .net</a>
+  </div>
+</div>
+
+{{if .FilterError}}
+<div class="alert alert-err" role="alert">
+  <strong>Filter error:</strong> {{.FilterError}}
+</div>
+{{end}}
+
+{{if or .Query (gt .Result.TotalGenerated 0)}}
+<div class="card">
+  <div class="page-head" style="margin-bottom: 10px;">
+    <h2>Candidate Delegation Results</h2>
+    <span class="page-meta">
+      {{fmtInt .Result.TotalMatched}} matched of {{fmtInt .Result.TotalGenerated}} evaluated
+      {{if gt (len .Result.ParsedTokens) 0}} &middot; tokens: <span class="mono">{{join .Result.ParsedTokens " + "}}</span>{{end}}
+    </span>
+  </div>
+
+  {{if gt (len .Result.Candidates) 0}}
+  <div tabindex="0" role="region" aria-labelledby="deleg-results-caption" class="table-wrap table-sticky">
+    <table class="responsive-deleg-table">
+      <caption id="deleg-results-caption" class="visually-hidden">Candidate domain names enriched with local DNS zone delegation status and lexical cost</caption>
+      <thead>
+        <tr>
+          <th scope="col">Candidate</th>
+          <th scope="col">Tokens</th>
+          <th scope="col">Mechanism</th>
+          <th scope="col" class="num">Lexical cost</th>
+          <th scope="col">Delegated zones</th>
+          <th scope="col" class="num">Zones</th>
+          <th scope="col">Coverage status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Result.Candidates}}
+        <tr {{if and .Delegation (eq .Delegation.Status "delegated")}}class="row-opt"{{end}}>
+          <th scope="row" class="mono">
+            <div class="label-inline">
+              <a href="/parse?q={{urlquery .Candidate}}">{{.Candidate}}</a>
+              {{if .ObservedInLexicon}}<span class="badge badge-neutral badge-sm" title="Observed in segmentation lexicon">lex</span>{{end}}
+            </div>
+          </th>
+          <td class="mono">
+            {{if gt (len .Tokens) 0}}
+              <div class="inline-toks">
+                {{range $i, $t := .Tokens}}{{if gt $i 0}}<span class="tok-sep" aria-hidden="true">+</span>{{end}}<a class="tok-pill" href="/token?w={{urlquery $t}}">{{$t}}</a>{{end}}
+              </div>
+            {{else}}
+              <span class="muted">{{.TokenDisplay}}</span>
+            {{end}}
+          </td>
+          <td><span class="badge badge-neutral">{{.Mechanism}}</span></td>
+          <td class="num mono">
+            {{if .HasLexicalCost}}
+              <div class="label-inline label-inline-end">
+                <span>{{fmtCost64 .EffectiveCostMilli}}</span>
+                {{if not .ObservedInLexicon}}<span class="label-meta">(est)</span>{{end}}
+              </div>
+            {{else}}
+              <span class="muted">&mdash;</span>
+            {{end}}
+          </td>
+          <td>
+            {{template "delegation_zones_cell" .Delegation}}
+          </td>
+          <td class="num mono">{{if .Delegation}}{{.Delegation.ZoneCount}}{{else}}0{{end}}</td>
+          <td>
+            {{template "delegation_status_badge" .Delegation}}
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="muted" style="margin: 8px 0;">No candidates matched the current query and delegation filters.</p>
+  {{end}}
+</div>
+{{end}}
+
+<div class="card">
+  <div class="page-head" style="margin-bottom: 10px;">
+    <h2>Zone Coverage &amp; Freshness Metadata</h2>
+    <span class="page-meta">
+      {{if .Result.Summary.Available}}
+        Build {{.Result.Summary.BuildDate}} &middot; max age {{printf "%.0fh" .Result.Summary.MaxZoneAgeHours}}
+      {{else}}
+        No local delegations.db loaded
+      {{end}}
+    </span>
+  </div>
+
+  {{if .Result.Summary.Notice}}
+  <div class="alert alert-warn" style="margin-bottom: 12px;">{{.Result.Summary.Notice}}</div>
+  {{end}}
+
+  {{if gt (len .Result.Summary.Zones) 0}}
+  <div tabindex="0" role="region" aria-labelledby="zone-cov-caption" class="table-wrap">
+    <table>
+      <caption id="zone-cov-caption" class="visually-hidden">Per-zone snapshot date, validation status, and delegation coverage status</caption>
+      <thead>
+        <tr>
+          <th scope="col">Zone</th>
+          <th scope="col">Snapshot date</th>
+          <th scope="col">SOA serial</th>
+          <th scope="col">Validation</th>
+          <th scope="col">Coverage</th>
+          <th scope="col" class="num">Delegated owners</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Result.Summary.Zones}}
+        <tr>
+          <th scope="row" class="mono">.{{.Zone}}</th>
+          <td class="mono">{{if .SnapshotDate}}{{.SnapshotDate}}{{else}}<span class="muted">&mdash;</span>{{end}}</td>
+          <td class="mono muted">{{if .SOASerial}}{{.SOASerial}}{{else}}&mdash;{{end}}</td>
+          <td>
+            {{if eq .ValidationStatus "validated"}}
+              <span class="badge badge-ok">validated</span>
+            {{else if eq .ValidationStatus "failed"}}
+              <span class="badge badge-err">failed</span>
+            {{else}}
+              <span class="badge badge-warn">{{.ValidationStatus}}</span>
+            {{end}}
+          </td>
+          <td>
+            {{if eq .EffectiveStatus "fresh"}}
+              <span class="badge badge-ok">fresh &middot; indexed</span>
+            {{else if eq .EffectiveStatus "outdated"}}
+              <span class="badge badge-warn">outdated (Unknown)</span>
+            {{else if eq .EffectiveStatus "excluded"}}
+              <span class="badge badge-warn">excluded (Unknown)</span>
+            {{else}}
+              <span class="badge badge-warn">unavailable (Unknown)</span>
+            {{end}}
+          </td>
+          <td class="num mono">{{if gt .DomainCount 0}}{{fmtInt64 .DomainCount}}{{else}}&mdash;{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{end}}
+  <p class="muted" style="margin: 12px 0 0; font-size: 12px;">
+    <strong>Coverage semantics:</strong>
+    <strong>Delegated</strong> = present in the validated local index;
+    <strong>Not observed</strong> = absent from a successfully indexed, sufficiently fresh zone;
+    <strong>Unknown</strong> = zone unavailable, excluded, or outdated.
+    Absence from a zone file does not establish registration availability.
+  </p>
+</div>
+{{end}}

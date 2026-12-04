@@ -1,0 +1,12 @@
+domains/
+delegations.db
+delegations.db-shm
+delegations.db-wal
+.delegations.db.stage.*
+bin/tokendb-delegation
+tokendb-ui/tokendb-ui
+*.o
+native/tokendb-lexicon
+native/tokendb-lexicon-cpu
+native/tokendb-extract
+native/tokendb-compound

@@ -1,0 +1,431 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Token Explorer{{if .Detail.Word}}: <span class="mono">{{.Detail.Word}}</span>{{end}}</h1>
+  <div class="page-links">
+    <a class="btn btn-secondary" href="/lexicon">Back to Lexicon</a>
+    {{if .Detail.Word}}
+    <a class="btn btn-secondary" href="/compounds?anchor={{urlquery .Detail.Word}}">Compound Explorer</a>
+    <a class="btn btn-secondary" href="/delegations?q={{urlquery .Detail.Word}}">Delegation Explorer</a>
+    <a class="btn" href="/parse?q={{urlquery .Detail.Word}}">Parse in Explorer</a>
+    {{end}}
+  </div>
+</div>
+
+{{if not .Detail.Word}}
+<div class="card">
+  <form action="/token" method="get">
+    <div class="form-row">
+      <div class="field grow">
+        <label for="w">Token</label>
+        <input id="w" name="w" type="text" placeholder="e.g. cloud" autofocus>
+      </div>
+      <button class="btn" type="submit">Inspect</button>
+    </div>
+  </form>
+</div>
+{{else}}
+<div class="card">
+  <div class="page-head" style="margin-bottom: 12px;">
+    <h2>Token Statistics</h2>
+    {{if .Detail.InLexicon}}
+      <span class="badge badge-ok">In lexicon</span>
+    {{else}}
+      <span class="badge badge-warn">Not in lexicon</span>
+    {{end}}
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">Cost</div>
+      <div class="kpi-val">{{if .Detail.InLexicon}}{{fmtCost .Detail.CostMilli}} <span class="muted" style="font-size:12px;">({{.Detail.CostMilli}})</span>{{else}}&mdash;{{end}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Length</div>
+      <div class="kpi-val">{{.Detail.Length}} <span class="muted" style="font-size:12px;">({{.Detail.ByteLength}} B)</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Cost percentile</div>
+      <div class="kpi-val">{{if .Detail.InLexicon}}{{fmtPct .Detail.CostPercentile}}{{else}}&mdash;{{end}}</div>
+    </div>
+    {{if and .Detail.InLexicon .Detail.CostModelConfirm}}
+    <div class="kpi">
+      <div class="kpi-label">Implied probability</div>
+      <div class="kpi-val">{{printf "%.3e" .Detail.ImpliedProb}}</div>
+    </div>
+    {{end}}
+    <div class="kpi">
+      <div class="kpi-label">Delegated zones</div>
+      <div class="kpi-val kpi-val-zones">{{template "delegation_zones_cell" .Detail.Delegation}}</div>
+    </div>
+  </div>
+
+  {{if .Detail.InLexicon}}
+  <p class="muted" style="margin: 0;">
+    Relative position: <strong>{{fmtInt .Detail.CheaperCount}}</strong> tokens have lower cost (more frequent),
+    <strong>{{fmtInt .Detail.EqualCount}}</strong> share this cost level, and
+    <strong>{{fmtInt .Detail.CostlierCount}}</strong> have higher cost.
+  </p>
+  {{end}}
+</div>
+
+{{if gt (len .Detail.History) 1}}
+<div class="card">
+  <div class="page-head" style="margin-bottom: 12px;">
+    <h2>Cost History Across Snapshots</h2>
+    <a class="page-meta" href="/trends">All snapshots &rarr;</a>
+  </div>
+  {{if .HistoryChart}}
+  <div class="trend-chart-wrap" style="margin-bottom: 14px;">
+    <svg class="trend-svg" viewBox="0 0 {{.HistoryChart.Width}} {{.HistoryChart.Height}}" role="img" aria-label="{{.HistoryChart.AriaLabel}}">
+      <line x1="56" y1="{{.HistoryChart.BaseY}}" x2="622" y2="{{.HistoryChart.BaseY}}" class="trend-axis"/>
+      {{range .HistoryChart.Segments}}
+      <polyline points="{{.}}" class="trend-line"/>
+      {{end}}
+      {{range .HistoryChart.Points}}
+        {{if .Present}}
+        <circle cx="{{printf "%.1f" .X}}" cy="{{printf "%.1f" .Y}}" r="4" class="trend-dot"><title>{{.Label}}</title></circle>
+        {{else}}
+        <circle cx="{{printf "%.1f" .X}}" cy="{{printf "%.1f" .Y}}" r="4" class="trend-dot-missing"><title>{{.Label}}</title></circle>
+        {{end}}
+      {{end}}
+      <text x="50" y="22" text-anchor="end" class="trend-axis-label">{{.HistoryChart.MaxLabel}}</text>
+      <text x="50" y="{{.HistoryChart.BaseY}}" text-anchor="end" class="trend-axis-label">{{.HistoryChart.MinLabel}}</text>
+      <text x="56" y="{{sub .HistoryChart.Height 6}}" text-anchor="start" class="trend-axis-label">{{.HistoryChart.FirstDate}}</text>
+      <text x="622" y="{{sub .HistoryChart.Height 6}}" text-anchor="end" class="trend-axis-label">{{.HistoryChart.LastDate}}</text>
+    </svg>
+  </div>
+  {{end}}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Status</th>
+          <th class="num">Cost</th>
+          <th class="num">&Delta; vs prior</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Detail.History}}
+        <tr>
+          <td class="mono">{{.Date}}</td>
+          <td>
+            {{if .Present}}
+              <span class="badge badge-ok">Present</span>
+            {{else}}
+              <span class="badge badge-neutral">Absent</span>
+            {{end}}
+          </td>
+          <td class="num mono">{{if .Present}}{{fmtCost .CostMilli}} <span class="muted" style="font-size:12px;">({{.CostMilli}})</span>{{else}}&mdash;{{end}}</td>
+          <td class="num mono">
+            {{if .HasDelta}}
+              {{if lt .DeltaMilli 0}}
+                <span class="badge badge-ok">{{fmtSignedCost .DeltaMilli}} ({{fmtSignedInt .DeltaMilli}})</span>
+              {{else if gt .DeltaMilli 0}}
+                <span class="badge badge-warn">{{fmtSignedCost .DeltaMilli}} ({{fmtSignedInt .DeltaMilli}})</span>
+              {{else}}
+                <span class="badge badge-neutral">0.000</span>
+              {{end}}
+            {{else}}
+              &mdash;
+            {{end}}
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}
+
+{{if .HasCompoundMetrics}}
+<div class="card">
+  <div class="page-head" style="margin-bottom: 12px;">
+    <h2>Compound Productivity &amp; Directionality (Boundary Profile)</h2>
+    <div class="page-links">
+      <span class="badge {{if eq .CompoundMetrics.Stance "balanced"}}badge-neutral{{else}}badge-ok{{end}}">{{.CompoundMetrics.Stance}}</span>
+      <a class="page-meta" href="/compounds?anchor={{urlquery .Detail.Word}}">Open full P2 graph &rarr;</a>
+    </div>
+  </div>
+  <div class="kpi-grid" style="margin-bottom: 0;">
+    <div class="kpi">
+      <div class="kpi-label">Left prod L(t)</div>
+      <div class="kpi-val">{{fmtInt .CompoundMetrics.LeftProd}} <span class="muted" style="font-size:12px;">(raw {{fmtInt .CompoundMetrics.RawLeftProd}})</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Right prod R(t)</div>
+      <div class="kpi-val">{{fmtInt .CompoundMetrics.RightProd}} <span class="muted" style="font-size:12px;">(raw {{fmtInt .CompoundMetrics.RawRightProd}})</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Total prod P(t)</div>
+      <div class="kpi-val">{{fmtInt .CompoundMetrics.TotalProd}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Directionality D(t)</div>
+      <div class="kpi-val">{{fmtSigned .CompoundMetrics.Directionality}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Bidirectional</div>
+      <div class="kpi-val">{{fmtInt .CompoundMetrics.BidirCount}} <span class="muted" style="font-size:12px;">({{fmtRatePct .CompoundMetrics.ReversalRate}})</span></div>
+    </div>
+  </div>
+</div>
+{{end}}
+
+{{if gt (len .Detail.Interpretations) 0}}
+<div class="card">
+  <h2>Segmentations of <span class="mono">{{.Detail.Word}}</span></h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th class="num">Rank</th>
+          <th>Segmentation</th>
+          <th class="num">Tokens</th>
+          <th class="num">Total cost</th>
+          <th class="num">Mean cost</th>
+          <th class="num">Cost diff</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Detail.Interpretations}}
+        <tr>
+          <td class="num mono">{{.Rank}}</td>
+          <td>
+            <div class="inline-toks">
+              {{range $idx, $tok := .Tokens}}{{if gt $idx 0}}<span class="tok-sep" aria-hidden="true">+</span>{{end}}<a class="tok-pill" href="/token?w={{urlquery $tok.Word}}">{{$tok.Word}}</a>{{end}}
+            </div>
+          </td>
+          <td class="num mono">{{len .Tokens}}</td>
+          <td class="num mono">{{fmtCost64 .TotalCost}}</td>
+          <td class="num mono">{{fmtMean .MeanCost}}</td>
+          <td class="num mono">{{if eq .CostDiffMilli 0}}0.0{{else}}+{{fmtCost64 .CostDiffMilli}}{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}
+
+<div class="two-col">
+  <div class="card">
+    <div class="page-head" style="margin-bottom: 10px;">
+      <h2>Prefix Matches (<span class="mono">{{.Detail.Word}}*</span>)</h2>
+      <a class="page-meta" href="/lexicon?q={{urlquery .Detail.Word}}&mode=prefix">View all &rarr;</a>
+    </div>
+    {{if gt (len .Detail.PrefixMatches) 0}}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Token</th><th class="num">Length</th><th class="num">Cost</th></tr></thead>
+        <tbody>
+          {{range .Detail.PrefixMatches}}
+          <tr>
+            <td class="mono"><a href="/token?w={{urlquery .Word}}">{{.Word}}</a></td>
+            <td class="num mono">{{runeLen .Word}}</td>
+            <td class="num mono">{{fmtCost .Cost}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}<p class="muted">No prefix matches.</p>{{end}}
+  </div>
+
+  <div class="card">
+    <div class="page-head" style="margin-bottom: 10px;">
+      <h2>Suffix Matches (<span class="mono">*{{.Detail.Word}}</span>)</h2>
+      <a class="page-meta" href="/lexicon?q={{urlquery .Detail.Word}}&mode=suffix">View all &rarr;</a>
+    </div>
+    {{if gt (len .Detail.SuffixMatches) 0}}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Token</th><th class="num">Length</th><th class="num">Cost</th></tr></thead>
+        <tbody>
+          {{range .Detail.SuffixMatches}}
+          <tr>
+            <td class="mono"><a href="/token?w={{urlquery .Word}}">{{.Word}}</a></td>
+            <td class="num mono">{{runeLen .Word}}</td>
+            <td class="num mono">{{fmtCost .Cost}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}<p class="muted">No suffix matches.</p>{{end}}
+  </div>
+</div>
+
+<div class="card" id="candidate-discovery">
+  <div class="page-head" style="margin-bottom: 10px;">
+    <h2>Candidate Discovery</h2>
+    <span class="page-meta">Anchor: <span class="mono">{{.Detail.Word}}</span> &middot; {{len .Detail.CandidateGroups}} components ({{.TotalBoth}} both observed, {{.TotalGenerated}} generated)</span>
+  </div>
+
+  <form action="/token#candidate-discovery" method="get" style="margin-bottom: 14px;">
+    <input type="hidden" name="w" value="{{.Detail.Word}}">
+    <div class="form-row">
+      <div class="field">
+        <label for="evidence">Evidence</label>
+        <select id="evidence" name="evidence">
+          <option value="all" {{if eq .Evidence "all"}}selected{{end}}>All</option>
+          <option value="both" {{if eq .Evidence "both"}}selected{{end}}>Both observed</option>
+          <option value="generated" {{if eq .Evidence "generated"}}selected{{end}}>Generated only</option>
+          <option value="prefix" {{if eq .Evidence "prefix"}}selected{{end}}>Prefix observed</option>
+          <option value="suffix" {{if eq .Evidence "suffix"}}selected{{end}}>Suffix observed</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="max_len">Max candidate len</label>
+        <input id="max_len" name="max_len" type="number" min="2" max="63" value="{{.MaxLen}}" placeholder="e.g. 15" style="width: 110px;">
+      </div>
+      <div class="field">
+        <label for="max_comp_cost">Max component cost</label>
+        <input id="max_comp_cost" name="max_comp_cost" type="text" value="{{.MaxCompCost}}" placeholder="e.g. 10.0" style="width: 120px;">
+      </div>
+      <div class="field">
+        <label for="tok-del-status">Delegation status</label>
+        <select id="tok-del-status" name="del_status">
+          <option value="all" {{if eq .FilterRaw.Status "all"}}selected{{end}}>All</option>
+          <option value="delegated" {{if eq .FilterRaw.Status "delegated"}}selected{{end}}>Delegated</option>
+          <option value="not_observed" {{if eq .FilterRaw.Status "not_observed"}}selected{{end}}>Not observed</option>
+          <option value="unknown" {{if eq .FilterRaw.Status "unknown"}}selected{{end}}>Unknown</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="tok-inc-zone">Include zone</label>
+        <input id="tok-inc-zone" name="inc_zone" type="text" value="{{join .FilterRaw.IncludeZones ","}}" placeholder="e.g. com,net" style="width: 110px;">
+      </div>
+      <div class="field">
+        <label for="tok-exc-zone">Exclude zone</label>
+        <input id="tok-exc-zone" name="exc_zone" type="text" value="{{join .FilterRaw.ExcludeZones ","}}" placeholder="e.g. biz" style="width: 110px;">
+      </div>
+      <div class="field">
+        <label for="tok-min-zones">Min zones</label>
+        <input id="tok-min-zones" name="min_zones" type="text" inputmode="numeric" value="{{.FilterRaw.MinZones}}" placeholder="0" style="width: 78px;">
+      </div>
+      <div class="field">
+        <label for="tok-sort">Sort</label>
+        <select id="tok-sort" name="sort">
+          <option value="rank" {{if eq .FilterRaw.Sort "rank"}}selected{{end}}>Default</option>
+          <option value="zones_desc" {{if eq .FilterRaw.Sort "zones_desc"}}selected{{end}}>Zones (high-low)</option>
+          <option value="cost_asc" {{if eq .FilterRaw.Sort "cost_asc"}}selected{{end}}>Cost (low-high)</option>
+        </select>
+      </div>
+      <label class="check-field">
+        <input type="checkbox" name="recognized_only" value="1" {{if .RecognizedOnly}}checked{{end}}>
+        <span>Recognized components only</span>
+      </label>
+      <label class="check-field">
+        <input type="checkbox" name="viterbi_only" value="1" {{if .ViterbiOnly}}checked{{end}}>
+        <span>Viterbi-verified boundary</span>
+      </label>
+      <button class="btn" type="submit">Filter</button>
+      <a class="btn btn-secondary" href="/token?w={{urlquery .Detail.Word}}#candidate-discovery">Reset</a>
+    </div>
+  </form>
+
+  {{if .FilterError}}
+  <div class="alert alert-err" role="alert"><strong>Filter error:</strong> {{.FilterError}}</div>
+  {{end}}
+
+  {{if gt (len .Detail.CandidateGroups) 0}}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Component</th>
+          <th>Prefix form</th>
+          <th>Prefix zones</th>
+          <th>Suffix form</th>
+          <th>Suffix zones</th>
+          <th>Evidence</th>
+          <th class="num">Component cost</th>
+          <th class="num">Est. seg. cost</th>
+          <th>Boundary evidence</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Detail.CandidateGroups}}
+        <tr>
+          <td class="mono">
+            {{if .ComponentKnown}}
+              <a href="/token?w={{urlquery .Component}}">{{.Component}}</a>
+            {{else}}
+              <span>{{.Component}}</span>
+            {{end}}
+          </td>
+          <td class="mono">
+            {{if .PrefixObserved}}
+              <div class="label-inline">
+                <a href="/parse?q={{urlquery .PrefixForm}}">{{.PrefixForm}}</a>
+                <span class="label-meta">({{fmtCostShort .PrefixCost}})</span>
+              </div>
+            {{else}}
+              <div class="label-inline">
+                <span class="muted">{{.PrefixForm}}</span>
+                <span class="badge badge-neutral badge-sm">generated</span>
+              </div>
+            {{end}}
+          </td>
+          <td>{{template "delegation_zones_cell" .PrefixDelegation}}</td>
+          <td class="mono">
+            {{if .SuffixObserved}}
+              <div class="label-inline">
+                <a href="/parse?q={{urlquery .SuffixForm}}">{{.SuffixForm}}</a>
+                <span class="label-meta">({{fmtCostShort .SuffixCost}})</span>
+              </div>
+            {{else}}
+              <div class="label-inline">
+                <span class="muted">{{.SuffixForm}}</span>
+                <span class="badge badge-neutral badge-sm">generated</span>
+              </div>
+            {{end}}
+          </td>
+          <td>{{template "delegation_zones_cell" .SuffixDelegation}}</td>
+          <td>
+            <span class="badge {{if eq .Evidence "Both observed"}}badge-ok{{else}}badge-neutral{{end}}">{{.Evidence}}</span>
+          </td>
+          <td class="num mono">{{if .ComponentKnown}}{{fmtCost .ComponentCost}}{{else}}&mdash;{{end}}</td>
+          <td class="num mono">{{if .HasEstimatedSegCost}}{{fmtCost64 .EstimatedSegCost}}{{else}}&mdash;{{end}}</td>
+          <td>
+            {{if .ViterbiSupported}}
+              <span class="badge badge-ok">Viterbi split</span>
+            {{else if .ComponentKnown}}
+              <span class="badge badge-neutral">Known component</span>
+            {{else}}
+              <span class="badge badge-warn">String match only</span>
+            {{end}}
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted" style="margin: 10px 0 0; font-size: 12px;">
+    Observed compound costs (in parentheses) are kept separate from estimated segmentation cost (anchor + component).
+    Generated forms not yet observed in the lexicon have unknown compound cost and do not establish domain availability or semantic validity.
+  </p>
+  {{else}}
+  <p class="muted">No bidirectional candidates matched the selected filters.</p>
+  {{end}}
+</div>
+
+{{if gt (len .Detail.SubstringMatches) 0}}
+<div class="card">
+  <div class="page-head" style="margin-bottom: 10px;">
+    <h2>Internal Substring Matches (<span class="mono">*{{.Detail.Word}}*</span>)</h2>
+    <a class="page-meta" href="/lexicon?q={{urlquery .Detail.Word}}&mode=substring">View all &rarr;</a>
+  </div>
+  <div class="top-tokens-grid">
+    {{range .Detail.SubstringMatches}}
+    <a class="top-tok" href="/token?w={{urlquery .Word}}">
+      <span>{{.Word}}</span>
+      <span class="muted">{{fmtCost .Cost}}</span>
+    </a>
+    {{end}}
+  </div>
+</div>
+{{end}}
+{{end}}
+{{end}}

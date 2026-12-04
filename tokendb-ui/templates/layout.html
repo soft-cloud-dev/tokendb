@@ -1,0 +1,73 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} — TokenDB</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a class="brand" href="/">TokenDB / Lexicon Explorer</a>
+        <span class="lex-pill">{{.LexiconID}} &middot; {{fmtInt .TokenCount}} tokens</span>
+        <span class="lex-pill">{{if .DelegationSummary.Available}}{{.DelegationSummary.FreshZones}}/{{len .DelegationSummary.Zones}} zones indexed{{else}}delegations unknown{{end}}</span>
+      </div>
+      <nav class="nav" aria-label="Primary">
+        <a class="nav-link {{if eq .ActiveTab "parser"}}active{{end}}" href="/">Parser</a>
+        <a class="nav-link {{if eq .ActiveTab "compounds"}}active{{end}}" href="/compounds">Compounds</a>
+        <a class="nav-link {{if eq .ActiveTab "lexicon"}}active{{end}}" href="/lexicon">Lexicon</a>
+        <a class="nav-link {{if eq .ActiveTab "delegations"}}active{{end}}" href="/delegations">Delegations</a>
+        <a class="nav-link {{if eq .ActiveTab "statistics"}}active{{end}}" href="/statistics">Statistics</a>
+        <a class="nav-link {{if eq .ActiveTab "trends"}}active{{end}}" href="/trends">Trends</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    {{template "content" .}}
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>TokenDB Reference Go Server &middot; Integer Viterbi &middot; Immutable Lexicon</span>
+      <div class="footer-links">
+        <a href="/api/parse?q=cloudtech">/api/parse</a>
+        <a href="/api/compounds?anchor=web">/api/compounds</a>
+        <a href="/api/delegations?q=cn+%2B+web">/api/delegations</a>
+        <a href="/api/statistics">/api/statistics</a>
+        <a href="/api/trends">/api/trends</a>
+        <a href="/health">/health</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
+{{end}}
+
+{{define "delegation_zones_cell"}}
+{{- if not . -}}
+  <span class="badge badge-warn">Unknown</span>
+{{- else if gt (len .DelegatedZones) 0 -}}
+  <span class="zone-list" title="{{fmtDelegTip .}}">
+    {{- range $i, $z := .DelegatedZones -}}<span class="zone-pill">.{{$z}}</span>{{- end -}}
+  </span>
+{{- else if eq .Status "not_observed" -}}
+  <span class="zone-empty" title="{{fmtDelegTip .}}">None observed</span>
+{{- else -}}
+  <span class="badge badge-warn" title="{{fmtDelegTip .}}">{{.DisplayLabel}}</span>
+{{- end -}}
+{{end}}
+
+{{define "delegation_status_badge"}}
+{{- if not . -}}
+  <span class="badge badge-warn">Unknown</span>
+{{- else if eq .Status "delegated" -}}
+  <span class="badge badge-ok" title="{{fmtDelegTip .}}">Delegated ({{.ZoneCount}})</span>
+{{- else if eq .Status "not_observed" -}}
+  <span class="badge badge-neutral" title="{{fmtDelegTip .}}">Not observed</span>
+{{- else -}}
+  <span class="badge badge-warn" title="{{fmtDelegTip .}}">Unknown</span>
+{{- end -}}
+{{end}}

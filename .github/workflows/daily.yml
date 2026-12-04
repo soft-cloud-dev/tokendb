@@ -1,0 +1,74 @@
+name: Daily TokenDB Build
+
+on:
+  schedule:
+    - cron: '27 7 * * *'
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'Measurement date in UTC (YYYY-MM-DD, defaults to today)'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-tokendb-build
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, tokendb]
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run test suite
+        run: sh tests/run_tests.sh
+
+      - name: Build, verify, and publish daily release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
+          ICANN_USERNAME: ${{ secrets.ICANN_USERNAME }}
+          ICANN_PASSWORD: ${{ secrets.ICANN_PASSWORD }}
+          INPUT_DAY: ${{ inputs.day }}
+        run: |
+          set -eu
+          umask 077
+          day="${INPUT_DAY:-$(date -u +%Y-%m-%d)}"
+          tag="tokendb-$day"
+
+          is_draft="$(gh release view "$tag" --json isDraft -q '.isDraft' 2>/dev/null || true)"
+          if [ "$is_draft" = "false" ]; then
+            echo "error: release $tag already published" >&2
+            exit 1
+          fi
+          if [ "$is_draft" = "true" ]; then
+            gh release delete "$tag" --yes
+          fi
+
+          work="$(mktemp -d "${TMPDIR:-/tmp}/tokendb_daily.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT HUP INT TERM
+
+          sh fetch.sh "$day" "$work/zones"
+          sh build.sh "$day" "$work/zones" "$work/dist"
+          sh verify.sh "$work/dist"
+
+          gh release create "$tag" --draft \
+            --title "TokenDB $day" \
+            --notes "Daily TokenDB lexical histogram ($day)." \
+            "$work/dist/tokens.txt.gz" \
+            "$work/dist/metadata.json" \
+            "$work/dist/SHA256SUMS"
+
+          mkdir -p "$work/dl"
+          gh release download "$tag" --dir "$work/dl"
+          cmp -s "$work/dist/SHA256SUMS" "$work/dl/SHA256SUMS"
+          sh verify.sh "$work/dl"
+
+          gh release edit "$tag" --draft=false

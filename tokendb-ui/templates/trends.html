@@ -1,0 +1,281 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Lexicon Trends</h1>
+  <span class="page-meta">{{len .Snapshots}} dated snapshot(s){{if .HistoryDir}} in <span class="mono">{{.HistoryDir}}</span>{{end}}</span>
+</div>
+
+{{if .Error}}
+<div class="alert alert-err" role="alert"><strong>Error:</strong> {{.Error}}</div>
+{{end}}
+
+{{if lt (len .Snapshots) 2}}
+<div class="card">
+  <h2>Waiting for Multi-Day History</h2>
+  <p class="muted" style="margin: 0;">
+    At least <strong>2</strong> dated snapshots (<span class="mono">lex-YYYY-MM-DD.tsv.zst</span> or <span class="mono">.tsv</span>) are required to compute cost drift, added/removed words, and vocabulary trends.
+    Currently <strong>{{len .Snapshots}}</strong> snapshot(s) found{{if .HistoryDir}} in <span class="mono">{{.HistoryDir}}</span>{{end}}.
+    Variant builds such as <span class="mono">-milli</span> or <span class="mono">-net</span> are excluded from daily time series.
+  </p>
+</div>
+{{end}}
+
+{{if gt (len .Snapshots) 0}}
+{{if ge (len .Snapshots) 2}}
+<div class="card">
+  <div class="page-head" style="margin-bottom: 12px;">
+    <h2>Vocabulary Size Trend</h2>
+    {{if .VocabChart}}
+    <span class="page-meta">{{.VocabChart.FirstDate}} &rarr; {{.VocabChart.LastDate}}</span>
+    {{end}}
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">Snapshots</div>
+      <div class="kpi-val">{{len .Snapshots}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Latest vocabulary</div>
+      <div class="kpi-val">{{with index .Snapshots (sub (len .Snapshots) 1)}}{{fmtInt .UniqueTokens}}{{end}}</div>
+    </div>
+    {{if .HasVocabDelta}}
+    <div class="kpi">
+      <div class="kpi-label">Net vocab change</div>
+      <div class="kpi-val">{{fmtSignedInt .VocabDelta}}</div>
+    </div>
+    {{end}}
+    <div class="kpi">
+      <div class="kpi-label">Latest median cost</div>
+      <div class="kpi-val">{{fmtCostF .LatestMedian}}</div>
+    </div>
+  </div>
+
+  {{if .VocabChart}}
+  <div class="trend-chart-wrap">
+    <svg class="trend-svg" viewBox="0 0 {{.VocabChart.Width}} {{.VocabChart.Height}}" role="img" aria-label="{{.VocabChart.AriaLabel}}">
+      <line x1="62" y1="{{.VocabChart.BaseY}}" x2="622" y2="{{.VocabChart.BaseY}}" class="trend-axis"/>
+      {{if .VocabChart.AreaPath}}
+      <path d="{{.VocabChart.AreaPath}}" class="trend-area"/>
+      {{end}}
+      {{range .VocabChart.Segments}}
+      <polyline points="{{.}}" class="trend-line"/>
+      {{end}}
+      {{range .VocabChart.Points}}
+      <circle cx="{{printf "%.1f" .X}}" cy="{{printf "%.1f" .Y}}" r="4" class="trend-dot"><title>{{.Label}}</title></circle>
+      {{end}}
+      <text x="56" y="22" text-anchor="end" class="trend-axis-label">{{.VocabChart.MaxLabel}}</text>
+      <text x="56" y="{{.VocabChart.BaseY}}" text-anchor="end" class="trend-axis-label">{{.VocabChart.MinLabel}}</text>
+      <text x="62" y="{{sub .VocabChart.Height 6}}" text-anchor="start" class="trend-axis-label">{{.VocabChart.FirstDate}}</text>
+      <text x="622" y="{{sub .VocabChart.Height 6}}" text-anchor="end" class="trend-axis-label">{{.VocabChart.LastDate}}</text>
+    </svg>
+  </div>
+  {{end}}
+</div>
+{{end}}
+
+<div class="card">
+  <h2>Snapshot Inventory</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Lexicon ID</th>
+          <th class="num">Unique tokens</th>
+          <th class="num">Cost levels</th>
+          <th class="num">Min cost</th>
+          <th class="num">Median cost</th>
+          <th class="num">Mean cost</th>
+          <th class="num">Max cost</th>
+          <th>Params</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Snapshots}}
+        <tr>
+          <td class="mono">{{.Date}}</td>
+          <td class="mono">{{.LexiconID}}</td>
+          <td class="num mono">{{fmtInt .UniqueTokens}}</td>
+          <td class="num mono">{{.CostLevels}}</td>
+          <td class="num mono">{{fmtCost .MinCostMilli}}</td>
+          <td class="num mono">{{fmtCostF .MedianCost}}</td>
+          <td class="num mono">{{fmtCostF .MeanCost}}</td>
+          <td class="num mono">{{fmtCost .MaxCostMilli}}</td>
+          <td class="mono muted" style="font-size: 12px;">
+            {{if .CostStep}}step={{.CostStep}}{{end}}
+            {{if .KLex}} k={{.KLex}}{{end}}
+            {{if .KLexTwoChar}} k2={{.KLexTwoChar}}{{end}}
+            {{if .CorpusZones}} zones={{.CorpusZones}}{{end}}
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{{if ge (len .Snapshots) 2}}
+<div class="card">
+  <div class="page-head" style="margin-bottom: 12px;">
+    <h2>Snapshot Comparison</h2>
+    {{if .Diff}}
+    <span class="page-meta">{{.Diff.From}} &rarr; {{.Diff.To}}</span>
+    {{end}}
+  </div>
+
+  <form action="/trends" method="get" style="margin-bottom: 16px;">
+    <div class="form-row">
+      <div class="field">
+        <label for="from">From snapshot</label>
+        <select id="from" name="from">
+          {{$selFrom := .From}}
+          {{range .Snapshots}}
+          <option value="{{.Date}}" {{if eq .Date $selFrom}}selected{{end}}>{{.Date}} ({{fmtInt .UniqueTokens}})</option>
+          {{end}}
+        </select>
+      </div>
+      <div class="field">
+        <label for="to">To snapshot</label>
+        <select id="to" name="to">
+          {{$selTo := .To}}
+          {{range .Snapshots}}
+          <option value="{{.Date}}" {{if eq .Date $selTo}}selected{{end}}>{{.Date}} ({{fmtInt .UniqueTokens}})</option>
+          {{end}}
+        </select>
+      </div>
+      <div class="field">
+        <label for="min_delta">Min |&Delta;cost| (milli)</label>
+        <input id="min_delta" name="min_delta" type="number" min="0" max="65535" step="100" value="{{.MinDelta}}" style="width: 130px;">
+      </div>
+      <div class="field">
+        <label for="limit">Row limit</label>
+        <input id="limit" name="limit" type="number" min="1" max="500" value="{{.Limit}}" style="width: 96px;">
+      </div>
+      <button class="btn" type="submit">Compare</button>
+    </div>
+  </form>
+
+  {{if .Diff}}
+  {{range .Diff.Warnings}}
+  <div class="alert alert-warn" role="alert"><strong>Compatibility notice:</strong> {{.}}</div>
+  {{end}}
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">Common tokens</div>
+      <div class="kpi-val">{{fmtInt .Diff.CommonTokens}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Mean &Delta;cost</div>
+      <div class="kpi-val">{{fmtSigned .Diff.MeanDeltaCost}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Added tokens</div>
+      <div class="kpi-val">{{fmtInt .Diff.AddedCount}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Removed tokens</div>
+      <div class="kpi-val">{{fmtInt .Diff.RemovedCount}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Movers (&ge; {{.Diff.MinDelta}} milli)</div>
+      <div class="kpi-val">{{fmtInt .Diff.MoverCount}}</div>
+    </div>
+  </div>
+
+  <h3 class="subhead">Biggest Movers ({{len .Diff.Movers}} of {{fmtInt .Diff.MoverCount}})</h3>
+  {{if gt (len .Diff.Movers) 0}}
+  <div class="table-wrap" style="margin-bottom: 18px;">
+    <table>
+      <thead>
+        <tr>
+          <th>Token</th>
+          <th class="num">{{.Diff.From}}</th>
+          <th class="num">{{.Diff.To}}</th>
+          <th class="num">&Delta;Cost</th>
+          <th>Direction</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Diff.Movers}}
+        <tr>
+          <td class="mono"><a href="/token?w={{urlquery .Word}}">{{.Word}}</a></td>
+          <td class="num mono">{{fmtCost .FromCost}}</td>
+          <td class="num mono">{{fmtCost .ToCost}}</td>
+          <td class="num mono">{{fmtSigned .DeltaFloat}} <span class="muted" style="font-size:12px;">({{fmtSignedInt .DeltaMilli}})</span></td>
+          <td>
+            {{if eq .Direction "cheaper"}}
+              <span class="badge badge-ok">Cheaper (more frequent)</span>
+            {{else if eq .Direction "costlier"}}
+              <span class="badge badge-warn">Costlier (less frequent)</span>
+            {{else}}
+              <span class="badge badge-neutral">Unchanged</span>
+            {{end}}
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="muted" style="margin-bottom: 18px;">No common tokens moved by &ge; {{.Diff.MinDelta}} milli between {{.Diff.From}} and {{.Diff.To}}.</p>
+  {{end}}
+
+  <div class="two-col">
+    <div>
+      <h3 class="subhead">Added Tokens ({{len .Diff.Added}} of {{fmtInt .Diff.AddedCount}})</h3>
+      {{if gt (len .Diff.Added) 0}}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Token</th>
+              <th class="num">Cost ({{.Diff.To}})</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .Diff.Added}}
+            <tr>
+              <td class="mono"><a href="/token?w={{urlquery .Word}}">{{.Word}}</a></td>
+              <td class="num mono">{{fmtCost .Cost}}</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <p class="muted">No newly added tokens.</p>
+      {{end}}
+    </div>
+
+    <div>
+      <h3 class="subhead">Removed Tokens ({{len .Diff.Removed}} of {{fmtInt .Diff.RemovedCount}})</h3>
+      {{if gt (len .Diff.Removed) 0}}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Token</th>
+              <th class="num">Cost ({{.Diff.From}})</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .Diff.Removed}}
+            <tr>
+              <td class="mono"><a href="/token?w={{urlquery .Word}}">{{.Word}}</a></td>
+              <td class="num mono">{{fmtCost .Cost}}</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <p class="muted">No removed tokens.</p>
+      {{end}}
+    </div>
+  </div>
+  {{end}}
+</div>
+{{end}}
+{{end}}
+{{end}}

@@ -1,0 +1,195 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Lexicon Statistics</h1>
+  <span class="page-meta">{{.LexiconID}} &middot; {{fmtInt .Stats.UniqueTokens}} unique tokens</span>
+</div>
+
+<div class="two-col">
+  <div class="card">
+    <h2>Summary Metrics</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Metric</th>
+            <th class="num">Value</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Unique tokens</td>
+            <td class="num mono">{{fmtInt .Stats.UniqueTokens}}</td>
+          </tr>
+          <tr>
+            <td>Cost levels</td>
+            <td class="num mono">{{.Stats.CostLevels}}</td>
+          </tr>
+          <tr>
+            <td>Minimum cost</td>
+            <td class="num mono">{{fmtCost .Stats.MinCostMilli}} ({{.Stats.MinCostMilli}})</td>
+          </tr>
+          <tr>
+            <td>Maximum cost</td>
+            <td class="num mono">{{fmtCost .Stats.MaxCostMilli}} ({{.Stats.MaxCostMilli}})</td>
+          </tr>
+          <tr>
+            <td>Mean cost</td>
+            <td class="num mono">{{printf "%.3f" .Stats.MeanCost}}</td>
+          </tr>
+          <tr>
+            <td>Median cost</td>
+            <td class="num mono">{{printf "%.3f" .Stats.MedianCost}}</td>
+          </tr>
+          <tr>
+            <td>Quantization step</td>
+            <td class="num mono">{{printf "%.3f" .Stats.QuantizationStep}} ({{.Stats.QuantizationMilli}})</td>
+          </tr>
+          {{if .Stats.CostModelConfirmed}}
+          <tr>
+            <td>Implied probability mass <span class="muted">(&Sigma; e<sup>&minus;c/1000</sup>)</span></td>
+            <td class="num mono">{{printf "%.6f" .Stats.ImpliedProbMass}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Lexicon Metadata</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Key</th>
+            <th>Value</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Stats.MetadataList}}
+          <tr>
+            <td class="mono muted">{{.Key}}</td>
+            <td class="mono">{{.Value}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Cost Distribution</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th class="num">Cost (milli)</th>
+          <th class="num">Cost</th>
+          <th class="num">Tokens</th>
+          <th class="num">Share</th>
+          <th class="bar-cell">Distribution</th>
+          {{if .Stats.CostModelConfirmed}}
+          <th class="num">Implied mass</th>
+          {{end}}
+        </tr>
+      </thead>
+      <tbody>
+        {{$confirmed := .Stats.CostModelConfirmed}}
+        {{range .Stats.CostDistribution}}
+        <tr>
+          <td class="num mono"><a href="/lexicon?min_cost={{.CostMilli}}&max_cost={{.CostMilli}}">{{.CostMilli}}</a></td>
+          <td class="num mono">{{printf "%.3f" .Cost}}</td>
+          <td class="num mono">{{fmtInt .Count}}</td>
+          <td class="num mono">{{printf "%.2f%%" .Pct}}</td>
+          <td class="bar-cell">
+            <svg class="bar-svg" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">
+              <rect x="0" y="0" width="{{printf "%.2f" .BarPct}}" height="10" rx="1.5"/>
+            </svg>
+          </td>
+          {{if $confirmed}}
+          <td class="num mono">{{printf "%.6f" .ImpliedMass}}</td>
+          {{end}}
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Token-Length Distribution &amp; Cost by Length</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th class="num">Length</th>
+          <th class="num">Tokens</th>
+          <th class="num">Share</th>
+          <th class="bar-cell">Distribution</th>
+          <th class="num">Min cost</th>
+          <th class="num">Mean cost</th>
+          <th class="num">Median cost</th>
+          <th class="num">Max cost</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Stats.LengthDistribution}}
+        <tr>
+          <td class="num mono"><a href="/lexicon?min_len={{.Length}}&max_len={{.Length}}">{{.Length}}</a></td>
+          <td class="num mono">{{fmtInt .Count}}</td>
+          <td class="num mono">{{printf "%.2f%%" .Pct}}</td>
+          <td class="bar-cell">
+            <svg class="bar-svg" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">
+              <rect x="0" y="0" width="{{printf "%.2f" .BarPct}}" height="10" rx="1.5"/>
+            </svg>
+          </td>
+          <td class="num mono">{{fmtCost .MinCost}}</td>
+          <td class="num mono">{{printf "%.3f" .MeanCost}}</td>
+          <td class="num mono">{{printf "%.3f" .MedianCost}}</td>
+          <td class="num mono">{{fmtCost .MaxCost}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Cost Percentiles</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Percentile</th>
+          <th class="num">Cost (milli)</th>
+          <th class="num">Cost</th>
+          <th class="num">Cumulative tokens</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Stats.CostPercentiles}}
+        <tr>
+          <td>{{.Label}}</td>
+          <td class="num mono">{{.CostMilli}}</td>
+          <td class="num mono">{{printf "%.3f" .Cost}}</td>
+          <td class="num mono">{{fmtInt .TokenCount}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Most Frequent Tokens (Lowest Cost)</h2>
+  <div class="top-tokens-grid">
+    {{range .Stats.TopTokens}}
+    <a class="top-tok" href="/token?w={{urlquery .Word}}">
+      <span>{{.Word}}</span>
+      <span class="muted">{{fmtCost .Cost}}</span>
+    </a>
+    {{end}}
+  </div>
+</div>
+{{end}}

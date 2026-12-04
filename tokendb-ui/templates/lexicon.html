@@ -1,0 +1,173 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Lexicon Explorer</h1>
+  <span class="page-meta">{{fmtInt .Stats.UniqueTokens}} tokens &middot; {{.Stats.CostLevels}} levels</span>
+</div>
+
+<div class="card">
+  <form action="/lexicon" method="get">
+    <div class="form-row">
+      <div class="field grow">
+        <label for="q">Search</label>
+        <input id="q" name="q" type="text" value="{{.Query}}" placeholder="e.g. cloud">
+      </div>
+      <div class="field">
+        <label for="mode">Match</label>
+        <select id="mode" name="mode">
+          <option value="substring" {{if eq .Mode "substring"}}selected{{end}}>Substring</option>
+          <option value="exact" {{if eq .Mode "exact"}}selected{{end}}>Exact</option>
+          <option value="prefix" {{if eq .Mode "prefix"}}selected{{end}}>Prefix</option>
+          <option value="suffix" {{if eq .Mode "suffix"}}selected{{end}}>Suffix</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Cost (milli)</label>
+        <div class="range-pair">
+          <input name="min_cost" type="text" value="{{.MinCost}}" placeholder="{{.Stats.MinCostMilli}}" aria-label="Minimum cost">
+          <span class="muted">&mdash;</span>
+          <input name="max_cost" type="text" value="{{.MaxCost}}" placeholder="{{.Stats.MaxCostMilli}}" aria-label="Maximum cost">
+        </div>
+      </div>
+      <div class="field">
+        <label>Length</label>
+        <div class="range-pair">
+          <input name="min_len" type="text" value="{{.MinLen}}" placeholder="2" aria-label="Minimum length">
+          <span class="muted">&mdash;</span>
+          <input name="max_len" type="text" value="{{.MaxLen}}" placeholder="{{.MaxWordLen}}" aria-label="Maximum length">
+        </div>
+      </div>
+      <div class="field">
+        <label for="sort">Sort</label>
+        <select id="sort" name="sort">
+          <option value="cost_asc" {{if eq .Sort "cost_asc"}}selected{{end}}>Cost ascending</option>
+          <option value="cost_desc" {{if eq .Sort "cost_desc"}}selected{{end}}>Cost descending</option>
+          <option value="zones_desc" {{if eq .Sort "zones_desc"}}selected{{end}}>Delegated zones (high-low)</option>
+          <option value="zones_asc" {{if eq .Sort "zones_asc"}}selected{{end}}>Delegated zones (low-high)</option>
+          <option value="alpha_asc" {{if eq .Sort "alpha_asc"}}selected{{end}}>Alphabetical (A-Z)</option>
+          <option value="alpha_desc" {{if eq .Sort "alpha_desc"}}selected{{end}}>Alphabetical (Z-A)</option>
+          <option value="len_asc" {{if eq .Sort "len_asc"}}selected{{end}}>Length ascending</option>
+          <option value="len_desc" {{if eq .Sort "len_desc"}}selected{{end}}>Length descending</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="lex-del-status">Delegation</label>
+        <select id="lex-del-status" name="del_status">
+          <option value="all" {{if eq .FilterRaw.Status "all"}}selected{{end}}>All</option>
+          <option value="delegated" {{if eq .FilterRaw.Status "delegated"}}selected{{end}}>Delegated</option>
+          <option value="not_observed" {{if eq .FilterRaw.Status "not_observed"}}selected{{end}}>Not observed</option>
+          <option value="unknown" {{if eq .FilterRaw.Status "unknown"}}selected{{end}}>Unknown</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="lex-inc-zone">Include zones</label>
+        <input id="lex-inc-zone" name="inc_zone" type="text" value="{{join .FilterRaw.IncludeZones ","}}" placeholder="com,net" style="width: 100px;">
+      </div>
+      <div class="field">
+        <label for="lex-exc-zone">Exclude zones</label>
+        <input id="lex-exc-zone" name="exc_zone" type="text" value="{{join .FilterRaw.ExcludeZones ","}}" placeholder="biz" style="width: 100px;">
+      </div>
+      <div class="field">
+        <label>Zones</label>
+        <div class="range-pair">
+          <input name="min_zones" type="text" inputmode="numeric" value="{{.FilterRaw.MinZones}}" placeholder="min" aria-label="Minimum zones" style="width: 58px;">
+          <span class="muted">&mdash;</span>
+          <input name="max_zones" type="text" inputmode="numeric" value="{{.FilterRaw.MaxZones}}" placeholder="max" aria-label="Maximum zones" style="width: 58px;">
+        </div>
+      </div>
+      <div class="field">
+        <label for="lex-prefix">Prefix</label>
+        <input id="lex-prefix" name="prefix" type="text" value="{{.FilterRaw.Prefix}}" placeholder="prefix" style="width: 90px;">
+      </div>
+      <div class="field">
+        <label for="lex-suffix">Suffix</label>
+        <input id="lex-suffix" name="suffix" type="text" value="{{.FilterRaw.Suffix}}" placeholder="suffix" style="width: 90px;">
+      </div>
+      <div class="field">
+        <label for="page_size">Rows</label>
+        <select id="page_size" name="page_size">
+          <option value="25" {{if eq .Page.PageSize 25}}selected{{end}}>25</option>
+          <option value="50" {{if eq .Page.PageSize 50}}selected{{end}}>50</option>
+          <option value="100" {{if eq .Page.PageSize 100}}selected{{end}}>100</option>
+          <option value="200" {{if eq .Page.PageSize 200}}selected{{end}}>200</option>
+        </select>
+      </div>
+      <button class="btn" type="submit">Apply</button>
+      <a class="btn btn-secondary" href="/lexicon">Reset</a>
+    </div>
+  </form>
+</div>
+
+{{if .Error}}
+<div class="alert alert-err" role="alert">
+  <strong>Filter error:</strong> {{.Error}}
+</div>
+{{end}}
+
+<div class="card">
+  <div class="page-head" style="margin-bottom: 12px;">
+    <h2>Tokens</h2>
+    <span class="page-meta">
+      {{if gt .Page.Total 0}}
+        Showing {{fmtInt .Page.StartIdx}}&ndash;{{fmtInt .Page.EndIdx}} of {{fmtInt .Page.Total}} matching tokens
+      {{else}}
+        0 matching tokens
+      {{end}}
+    </span>
+  </div>
+
+  {{if gt (len .Page.Items) 0}}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Token</th>
+          <th class="num">Length</th>
+          <th class="num">Cost (milli)</th>
+          <th class="num">Cost</th>
+          <th>Delegated zones</th>
+          <th class="num">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{if gt (len .Page.EnrichedItems) 0}}
+        {{range .Page.EnrichedItems}}
+        <tr>
+          <td class="mono"><a href="/token?w={{urlquery .Word}}">{{.Word}}</a></td>
+          <td class="num mono">{{runeLen .Word}}</td>
+          <td class="num mono">{{.Cost}}</td>
+          <td class="num mono">{{fmtCost .Cost}}</td>
+          <td>{{template "delegation_zones_cell" .Delegation}}</td>
+          <td class="num"><a href="/parse?q={{urlquery .Word}}">Parse</a></td>
+        </tr>
+        {{end}}
+        {{else}}
+        {{range .Page.Items}}
+        <tr>
+          <td class="mono"><a href="/token?w={{urlquery .Word}}">{{.Word}}</a></td>
+          <td class="num mono">{{runeLen .Word}}</td>
+          <td class="num mono">{{.Cost}}</td>
+          <td class="num mono">{{fmtCost .Cost}}</td>
+          <td><span class="badge badge-warn">Unknown</span></td>
+          <td class="num"><a href="/parse?q={{urlquery .Word}}">Parse</a></td>
+        </tr>
+        {{end}}
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="muted" style="margin: 8px 0;">No tokens matched the current search and filter criteria.</p>
+  {{end}}
+
+  <div class="pagination">
+    <span class="muted">Page {{.Page.Page}} of {{.Page.TotalPages}}</span>
+    <div class="page-links">
+      <a class="page-btn {{if le .Page.Page 1}}disabled{{end}}" href="{{.FirstURL}}">First</a>
+      <a class="page-btn {{if le .Page.Page 1}}disabled{{end}}" href="{{.PrevURL}}">Previous</a>
+      <span class="mono" style="padding: 0 6px;">{{.Page.Page}} / {{.Page.TotalPages}}</span>
+      <a class="page-btn {{if ge .Page.Page .Page.TotalPages}}disabled{{end}}" href="{{.NextURL}}">Next</a>
+      <a class="page-btn {{if ge .Page.Page .Page.TotalPages}}disabled{{end}}" href="{{.LastURL}}">Last</a>
+    </div>
+  </div>
+</div>
+{{end}}

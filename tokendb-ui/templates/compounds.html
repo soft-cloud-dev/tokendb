@@ -1,0 +1,284 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Compound Explorer{{if .Anchor}}: <span class="mono">{{.Anchor}}</span>{{end}}</h1>
+  <span class="page-meta">P2 relationship index &middot; {{.Profile}} profile &middot; {{fmtInt (len .Index.TopProd)}} vocab</span>
+</div>
+
+<div class="card">
+  <search>
+    <form action="/compounds" method="get" aria-labelledby="compound-search-title">
+      <h2 id="compound-search-title" class="visually-hidden">Explore anchor token relationships and candidates</h2>
+      <div class="form-row">
+        <div class="field grow">
+          <label for="anchor">Anchor token</label>
+          <input id="anchor" name="anchor" type="text" value="{{.Anchor}}"
+                 placeholder="e.g. web, cloud, tech, app"
+                 autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="comp-b">Compare order with (B)</label>
+          <input id="comp-b" name="b" type="text" value="{{.CompareB}}"
+                 placeholder="e.g. app or hub"
+                 autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off"
+                 style="width: 145px;">
+        </div>
+        <div class="field">
+          <label for="comp-profile">Profile</label>
+          <select id="comp-profile" name="profile">
+            <option value="boundary" {{if eq .Profile "boundary"}}selected{{end}}>Boundary discovery (6/3/2)</option>
+            <option value="balanced" {{if eq .Profile "balanced"}}selected{{end}}>Balanced (8/3/1)</option>
+            <option value="exact" {{if eq .Profile "exact"}}selected{{end}}>Exact recovery (12/3/0.25)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="comp-filter">Status</label>
+          <select id="comp-filter" name="filter">
+            <option value="all" {{if eq .Filter "all"}}selected{{end}}>All</option>
+            <option value="generated" {{if eq .Filter "generated"}}selected{{end}}>Generated only</option>
+            <option value="observed" {{if eq .Filter "observed"}}selected{{end}}>Observed only</option>
+            <option value="bidirectional" {{if eq .Filter "bidirectional"}}selected{{end}}>Bidirectional</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="comp-op">Operation</label>
+          <select id="comp-op" name="op">
+            <option value="all" {{if eq .Op "all"}}selected{{end}}>All ops</option>
+            <option value="observed" {{if eq .Op "observed"}}selected{{end}}>Observed</option>
+            <option value="permutation" {{if eq .Op "permutation"}}selected{{end}}>Permutation</option>
+            <option value="substitution" {{if eq .Op "substitution"}}selected{{end}}>Substitution</option>
+            <option value="cross_composition" {{if eq .Op "cross_composition"}}selected{{end}}>Cross-composition</option>
+            <option value="composition" {{if eq .Op "composition"}}selected{{end}}>Composition</option>
+            <option value="expansion" {{if eq .Op "expansion"}}selected{{end}}>Expansion</option>
+            <option value="reduction" {{if eq .Op "reduction"}}selected{{end}}>Reduction</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="comp-top">Top N</label>
+          <input id="comp-top" name="top" type="number" min="5" max="200" value="{{.TopN}}" style="width: 78px;">
+        </div>
+        <div class="field">
+          <label for="comp-del-status">Delegation</label>
+          <select id="comp-del-status" name="del_status">
+            <option value="all" {{if eq .FilterRaw.Status "all"}}selected{{end}}>All</option>
+            <option value="delegated" {{if eq .FilterRaw.Status "delegated"}}selected{{end}}>Delegated</option>
+            <option value="not_observed" {{if eq .FilterRaw.Status "not_observed"}}selected{{end}}>Not observed</option>
+            <option value="unknown" {{if eq .FilterRaw.Status "unknown"}}selected{{end}}>Unknown</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="comp-inc-zone">Include zone</label>
+          <input id="comp-inc-zone" name="inc_zone" type="text" value="{{join .FilterRaw.IncludeZones ","}}" placeholder="com,net" style="width: 96px;">
+        </div>
+        <div class="field">
+          <label for="comp-exc-zone">Exclude zone</label>
+          <input id="comp-exc-zone" name="exc_zone" type="text" value="{{join .FilterRaw.ExcludeZones ","}}" placeholder="biz" style="width: 96px;">
+        </div>
+        <div class="field">
+          <label for="comp-sort">Sort</label>
+          <select id="comp-sort" name="sort">
+            <option value="rank" {{if eq .FilterRaw.Sort "rank"}}selected{{end}}>Rank score</option>
+            <option value="zones_desc" {{if eq .FilterRaw.Sort "zones_desc"}}selected{{end}}>Zones (high-low)</option>
+            <option value="cost_asc" {{if eq .FilterRaw.Sort "cost_asc"}}selected{{end}}>Lexical cost</option>
+          </select>
+        </div>
+        <button class="btn" type="submit">Explore</button>
+      </div>
+    </form>
+  </search>
+  <div class="examples">
+    <span>Anchors:</span>
+    <a class="chip" href="/compounds?anchor=web&b=app&profile={{.Profile}}">web (+app)</a>
+    <a class="chip" href="/compounds?anchor=cloud&b=tech&profile={{.Profile}}">cloud (+tech)</a>
+    <a class="chip" href="/compounds?anchor=ai&filter=generated&profile={{.Profile}}">ai (generated)</a>
+    <a class="chip" href="/compounds?anchor=app&filter=bidirectional&profile={{.Profile}}">app (bidirectional)</a>
+    <a class="chip" href="/compounds?anchor=hub&profile={{.Profile}}">hub</a>
+  </div>
+</div>
+
+{{if .AnchorMissing}}
+<div class="alert alert-warn" role="alert">
+  Anchor token <span class="mono">{{.Anchor}}</span> is not present in the loaded lexicon vocabulary.
+</div>
+{{end}}
+
+{{if .HasMetrics}}
+<div class="card">
+  <div class="page-head" style="margin-bottom: 12px;">
+    <h2>Lexical Overview: <span class="mono">{{.Metrics.Word}}</span></h2>
+    <div class="page-links">
+      <span class="badge {{if eq .Metrics.Stance "balanced"}}badge-neutral{{else}}badge-ok{{end}}">
+        {{.Metrics.Stance}}{{if eq .Metrics.Stance "prefix-leaning"}} ({{.Metrics.Word}}+X){{else if eq .Metrics.Stance "suffix-leaning"}} (X+{{.Metrics.Word}}){{end}}
+      </span>
+      <a class="btn btn-secondary" href="/token?w={{urlquery .Metrics.Word}}">Token Stats</a>
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">Cost</div>
+      <div class="kpi-val">{{fmtCost .Metrics.CostMilli}} <span class="muted" style="font-size:12px;">({{.Metrics.CPLen}} ch)</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Left prod L(t)</div>
+      <div class="kpi-val">{{fmtInt .Metrics.LeftProd}} <span class="muted" style="font-size:12px;">(raw {{fmtInt .Metrics.RawLeftProd}})</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Right prod R(t)</div>
+      <div class="kpi-val">{{fmtInt .Metrics.RightProd}} <span class="muted" style="font-size:12px;">(raw {{fmtInt .Metrics.RawRightProd}})</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Total prod P(t)</div>
+      <div class="kpi-val">{{fmtInt .Metrics.TotalProd}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Directionality D(t)</div>
+      <div class="kpi-val">{{fmtSigned .Metrics.Directionality}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Bidirectional</div>
+      <div class="kpi-val">{{fmtInt .Metrics.BidirCount}} <span class="muted" style="font-size:12px;">({{fmtRatePct .Metrics.ReversalRate}})</span></div>
+    </div>
+  </div>
+
+  {{if .HasDirectional}}
+  <div class="alert {{if eq .Directional.PreferredOrder "neutral"}}alert-warn{{else}}alert-ok{{end}}" style="margin-bottom: 14px;">
+    <strong>Order prediction ({{.Directional.Left}} vs {{.Directional.Right}}):</strong>
+    <span class="mono">{{.Directional.PreferredLabel}}</span>
+    &middot; directional score <span class="mono">{{fmtSigned .Directional.Score}}</span>
+    {{if .Directional.RightMetrics}}
+      <span class="muted" style="font-size:12px;">
+        ({{.Directional.Right}}: L={{.Directional.RightMetrics.LeftProd}}, R={{.Directional.RightMetrics.RightProd}}, D={{fmtSigned .Directional.RightMetrics.Directionality}})
+      </span>
+    {{end}}
+  </div>
+  {{end}}
+
+  {{if gt (len .Candidates) 0}}
+  <h3 class="subhead">Candidate Explorer ({{len .Candidates}} shown)</h3>
+  <div tabindex="0" role="region" aria-labelledby="comp-explorer-caption" class="table-wrap table-sticky">
+    <table class="responsive-cand-table">
+      <caption id="comp-explorer-caption" class="visually-hidden">Ranked observed and generated compound candidates for {{.Metrics.Word}}</caption>
+      <thead>
+        <tr>
+          <th scope="col" class="num">Rank</th>
+          <th scope="col">Candidate</th>
+          <th scope="col">Component</th>
+          <th scope="col">Status</th>
+          <th scope="col">Operation</th>
+          <th scope="col">Provenance</th>
+          <th scope="col">Bidir</th>
+          <th scope="col">Delegated zones</th>
+          <th scope="col" class="num">Score</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Candidates}}
+        <tr {{if .Observed}}class="row-opt"{{end}}>
+          <td class="num mono">{{.Rank}}</td>
+          <th scope="row" class="mono">
+            <a href="/parse?q={{urlquery .Name}}&profile={{$.Profile}}">{{.Name}}</a>
+          </th>
+          <td class="mono">
+            <a href="/compounds?anchor={{urlquery .Component}}&profile={{$.Profile}}">{{.ComponentDisplay}}</a>
+          </td>
+          <td>
+            {{if .Observed}}
+              <span class="badge badge-ok">obs ({{fmtCostShort .ObservedCostMilli}})</span>
+            {{else}}
+              <span class="badge badge-warn">generated</span>
+            {{end}}
+          </td>
+          <td><span class="badge badge-neutral">{{.Op}}</span></td>
+          <td class="mono">
+            {{if .Source}}
+              <div class="label-inline">
+                <a href="/token?w={{urlquery .Source}}">{{.Source}}</a>
+                {{if gt .SegmentationRank 0}}<span class="muted">(r{{.SegmentationRank}})</span>{{end}}
+              </div>
+            {{else}}
+              <span class="muted">&mdash;</span>
+            {{end}}
+          </td>
+          <td>
+            {{if .BidirectionalSupport}}
+              <span class="badge badge-ok">yes</span>
+            {{else}}
+              <span class="muted">no</span>
+            {{end}}
+          </td>
+          <td>{{template "delegation_zones_cell" .Delegation}}</td>
+          <td class="num mono">{{printf "%.3f" .RankScore}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted" style="margin: 10px 0 0; font-size: 12px;">
+    <strong>Observed</strong> candidates exist as tokens in the lexicon; <strong>Generated</strong> candidates are novel predictions ranked by component cost, positional productivity, directionality, and bidirectional support.
+  </p>
+  {{else}}
+  <p class="muted">No candidates matched the selected filters for <span class="mono">{{.Metrics.Word}}</span>.</p>
+  {{end}}
+</div>
+{{end}}
+
+<div class="card">
+  <div class="page-head" style="margin-bottom: 12px;">
+    <h2>Corpus Compound Index Summary ({{.Profile}})</h2>
+    <span class="page-meta">Viterbi boundary graph vs raw substring matches</span>
+  </div>
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">Boundary compounds</div>
+      <div class="kpi-val">{{fmtInt (len .Index.TopProd)}} <span class="muted" style="font-size:12px;">({{.Index.TotalBoundaryCompounds}} splits)</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Raw substring splits</div>
+      <div class="kpi-val">{{.Index.TotalRawCompounds}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Directed edges</div>
+      <div class="kpi-val">{{.Index.TotalDirectedEdges}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">3-part compounds</div>
+      <div class="kpi-val">{{fmtInt (len .Index.Tris)}}</div>
+    </div>
+  </div>
+
+  <h3 class="subhead">Top Productive Anchors</h3>
+  <div tabindex="0" role="region" aria-labelledby="top-anchors-caption" class="table-wrap table-sticky">
+    <table>
+      <caption id="top-anchors-caption" class="visually-hidden">Most productive boundary tokens sorted by total productivity P(t)</caption>
+      <thead>
+        <tr>
+          <th scope="col">Token</th>
+          <th scope="col" class="num">Cost</th>
+          <th scope="col" class="num">L(t)</th>
+          <th scope="col" class="num">R(t)</th>
+          <th scope="col" class="num">P(t)</th>
+          <th scope="col" class="num">D(t)</th>
+          <th scope="col" class="num">Bidir</th>
+          <th scope="col" class="num">Rev %</th>
+          <th scope="col" class="num">Raw L / R</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .TopAnchors}}
+        <tr>
+          <th scope="row" class="mono"><a href="/compounds?anchor={{urlquery .Word}}&profile={{$.Profile}}">{{.Word}}</a></th>
+          <td class="num mono">{{fmtCost .CostMilli}}</td>
+          <td class="num mono">{{fmtInt .LeftProd}}</td>
+          <td class="num mono">{{fmtInt .RightProd}}</td>
+          <td class="num mono"><strong>{{fmtInt .TotalProd}}</strong></td>
+          <td class="num mono">{{fmtSigned .Directionality}}</td>
+          <td class="num mono">{{fmtInt .BidirCount}}</td>
+          <td class="num mono">{{fmtRatePct .ReversalRate}}</td>
+          <td class="num mono muted">{{fmtInt .RawLeftProd}} / {{fmtInt .RawRightProd}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}

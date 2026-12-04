@@ -1,0 +1,84 @@
+#!/bin/sh
+set -eu
+
+LC_ALL=C
+LANG=C
+export LC_ALL LANG
+
+BIN_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
+ROOT_DIR="$(cd -- "$BIN_DIR/.." && pwd)"
+
+usage() {
+    cat >&2 <<'EOF'
+usage: tokendb <command> ...
+
+Commands:
+  lexicon build [options]     Build a segmentation lexicon (awk, cpu, metal, auto)
+  extract [options] [files]   Fast multi-threaded CZDS zone extractor & bucket sort
+  compound <subcommand>       Explore lexical compounds & candidate relationships
+  delegation <subcommand>     Build, verify, or query local delegations.db
+  fetch <YYYY-MM-DD> <dir>    Fetch ICANN CZDS zones
+  build <YYYY-MM-DD> <z> <d>  Build daily TokenDB histogram release
+  verify <dist_dir>           Verify a TokenDB release directory
+EOF
+    exit 2
+}
+
+[ "$#" -ge 1 ] || usage
+cmd="$1"; shift
+
+case "$cmd" in
+    lexicon)
+        [ "$#" -ge 1 ] || usage
+        sub="$1"; shift
+        case "$sub" in
+            build)
+                . "$ROOT_DIR/lib/lexicon.sh"
+                lex_build_main "$@"
+                ;;
+            *)
+                usage
+                ;;
+        esac
+        ;;
+    extract)
+        [ -x "$ROOT_DIR/native/tokendb-extract" ] || {
+            printf 'error: native/tokendb-extract not built; run make -C %s/native\n' "$ROOT_DIR" >&2
+            exit 1
+        }
+        exec "$ROOT_DIR/native/tokendb-extract" "$@"
+        ;;
+    compound)
+        [ -x "$ROOT_DIR/native/tokendb-compound" ] || {
+            printf 'error: native/tokendb-compound not built; run make -C %s/native\n' "$ROOT_DIR" >&2
+            exit 1
+        }
+        exec "$ROOT_DIR/native/tokendb-compound" "$@"
+        ;;
+    delegation)
+        DELEG_BIN="${TOKENDB_DELEGATION_BIN:-$ROOT_DIR/bin/tokendb-delegation}"
+        if [ ! -x "$DELEG_BIN" ] || [ -n "$(find "$ROOT_DIR/tokendb-ui/delegation" "$ROOT_DIR/tokendb-ui/cmd/tokendb-delegation" -type f -name '*.go' -newer "$DELEG_BIN" 2>/dev/null)" ]; then
+            command -v go >/dev/null 2>&1 || {
+                printf 'error: go toolchain required to build %s\n' "$DELEG_BIN" >&2
+                exit 1
+            }
+            (cd "$ROOT_DIR/tokendb-ui" && go build -o "$DELEG_BIN" ./cmd/tokendb-delegation) || exit 1
+        fi
+        exec "$DELEG_BIN" "$@"
+        ;;
+    fetch)
+        exec sh "$ROOT_DIR/fetch.sh" "$@"
+        ;;
+    build)
+        exec sh "$ROOT_DIR/build.sh" "$@"
+        ;;
+    verify)
+        exec sh "$ROOT_DIR/verify.sh" "$@"
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        usage
+        ;;
+esac

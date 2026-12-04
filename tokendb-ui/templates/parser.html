@@ -1,0 +1,715 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Segmentation Explorer</h1>
+  <span class="page-meta">Top-K Viterbi unigram DAG &middot; max label 63B &middot; max token {{.MaxWordLen}}</span>
+</div>
+
+<div class="card">
+  <form action="/parse" method="get">
+    <div class="form-row">
+      <div class="field grow">
+        <label for="q">Domain or label</label>
+        <input id="q" name="q" type="text" value="{{.Query}}" placeholder="e.g. cloudtech or cloudtech.com" autocomplete="off" autofocus>
+      </div>
+      <div class="field">
+        <label for="ext">Ext</label>
+        <select id="ext" name="ext">
+          <option value=".com" {{if or (eq .Ext ".com") (eq .Ext "")}}selected{{end}}>.com</option>
+          <option value=".net" {{if eq .Ext ".net"}}selected{{end}}>.net</option>
+          <option value=".org" {{if eq .Ext ".org"}}selected{{end}}>.org</option>
+          <option value=".io" {{if eq .Ext ".io"}}selected{{end}}>.io</option>
+          <option value=".ai" {{if eq .Ext ".ai"}}selected{{end}}>.ai</option>
+          <option value=".co" {{if eq .Ext ".co"}}selected{{end}}>.co</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="profile">Scoring profile</label>
+        <select id="profile" name="profile">
+          <option value="unigram" {{if or (eq .Profile "unigram") (eq .Profile "")}}selected{{end}}>Unigram (Baseline)</option>
+          <option value="balanced" {{if eq .Profile "balanced"}}selected{{end}}>Balanced (&alpha;=8, &lambda;=1)</option>
+          <option value="boundary" {{if eq .Profile "boundary"}}selected{{end}}>Boundary discovery (&alpha;=6, &lambda;=2)</option>
+          <option value="exact" {{if eq .Profile "exact"}}selected{{end}}>Exact recovery (&alpha;=12, &lambda;=0.25)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="k">Max K</label>
+        <input id="k" name="k" type="number" min="1" max="50" value="{{.K}}" style="width: 82px;">
+      </div>
+      <div class="field">
+        <label for="delta">Max &Delta; cost</label>
+        <input id="delta" name="delta" type="text" value="{{.Delta}}" style="width: 88px;" placeholder="5.0">
+      </div>
+      <button class="btn" type="submit">Parse</button>
+    </div>
+  </form>
+  <div class="examples">
+    <span>Examples:</span>
+    <a class="chip" href="/parse?q=cloudtech.com">cloudtech.com</a>
+    <a class="chip" href="/parse?q=cloudtechconsulting.com">cloudtechconsulting.com</a>
+    <a class="chip" href="/parse?q=fintechconsulting.com">fintechconsulting.com</a>
+    <a class="chip" href="/parse?q=cloud123tech.com">cloud123tech.com (incomplete)</a>
+  </div>
+</div>
+
+{{if .Error}}
+<div class="alert alert-err" role="alert">
+  <strong>Invalid input:</strong> {{.Error}}
+</div>
+{{end}}
+
+{{if .HasResult}}
+<div class="card">
+  <div class="page-head" style="margin-bottom: 8px;">
+    <h2>Optimal Interpretation &amp; Summary for <span class="mono">{{.Analysis.Optimal.Result.Input}}</span></h2>
+    {{if .Analysis.Optimal.Result.Complete}}
+      <span class="badge badge-ok">Complete &middot; {{len .Analysis.Interpretations}} {{if eq (len .Analysis.Interpretations) 1}}interpretation{{else}}interpretations{{end}}</span>
+    {{else}}
+      <span class="badge badge-warn">Incomplete (no complete lexicon cover)</span>
+    {{end}}
+  </div>
+
+  {{if not .Analysis.Optimal.Result.Complete}}
+  <div class="alert alert-warn">
+    No complete segmentation exists in the lexicon for <span class="mono">{{.Analysis.Optimal.Result.Input}}</span>.
+    Unknown tokens are disabled; below is the maximal-coverage diagnostic showing matched tokens and unknown fragments.
+  </div>
+  {{end}}
+
+  <div class="seg-strip">
+    {{range .Analysis.Optimal.DisplayChunks}}
+      {{if .Known}}
+      <a class="seg-box" href="/token?w={{urlquery .Text}}" title="Inspect token '{{.Text}}'">
+        <span class="seg-word">{{.Text}}</span>
+        <span class="seg-cost">{{fmtCost .Cost}}</span>
+      </a>
+      {{else}}
+      <div class="seg-box unknown" title="Unknown fragment [{{.Start}}, {{.End}})">
+        <span class="seg-word">{{.Text}}</span>
+        <span class="seg-cost">unknown</span>
+      </div>
+      {{end}}
+    {{end}}
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">Optimal total cost</div>
+      <div class="kpi-val">{{if .Analysis.Optimal.Result.Complete}}{{fmtCost64 .Analysis.Optimal.Result.TotalCost}} <span class="muted" style="font-size:12px;">({{.Analysis.Optimal.Result.TotalCost}})</span>{{else}}&mdash;{{end}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Optimal mean cost</div>
+      <div class="kpi-val">{{if gt (len .Analysis.Interpretations) 0}}{{with index .Analysis.Interpretations 0}}{{fmtMean .MeanCost}}{{end}}{{else}}&mdash;{{end}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Interpretations</div>
+      <div class="kpi-val">{{len .Analysis.Interpretations}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Coverage</div>
+      <div class="kpi-val">{{printf "%.1f%%" .Analysis.Optimal.CoveragePct}} <span class="muted" style="font-size:12px;">({{.Analysis.Optimal.CoveredChars}}/{{len .Analysis.Optimal.Result.Input}})</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Duration</div>
+      <div class="kpi-val">{{fmtDuration .Analysis.Duration}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Delegated zones</div>
+      <div class="kpi-val kpi-val-zones">{{template "delegation_zones_cell" .Analysis.InputDelegation}}</div>
+    </div>
+  </div>
+
+  {{if gt (len .Analysis.Interpretations) 0}}
+  <h3 class="subhead">Plausible Segmentations</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th class="num">Rank</th>
+          <th>Segmentation</th>
+          <th class="num">Tokens</th>
+          <th class="num">Total cost</th>
+          <th class="num">Mean cost</th>
+          <th class="num">Cost difference</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Analysis.Interpretations}}
+        <tr class="dag-sync-row{{if eq .Rank 1}} row-opt{{end}}" data-interp-rank="{{.Rank}}">
+          <td class="num mono">{{.Rank}}</td>
+          <td>
+            <div class="inline-toks">
+              {{range $idx, $tok := .Tokens}}{{if gt $idx 0}}<span class="tok-sep" aria-hidden="true">+</span>{{end}}<a class="tok-pill" href="/token?w={{urlquery $tok.Word}}">{{$tok.Word}}</a>{{end}}
+            </div>
+          </td>
+          <td class="num mono">{{len .Tokens}}</td>
+          <td class="num mono"><div class="label-inline label-inline-end"><span>{{fmtCost64 .TotalCost}}</span><span class="label-meta">({{.TotalCost}})</span></div></td>
+          <td class="num mono">{{fmtMean .MeanCost}}</td>
+          <td class="num mono">{{if eq .CostDiffMilli 0}}0.0{{else}}+{{fmtCost64 .CostDiffMilli}}{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{end}}
+
+  {{if not .Analysis.Optimal.Result.Complete}}
+  <div class="two-col" style="margin-top: 16px;">
+    <div>
+      <h3 class="subhead">Unknown Fragments</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Fragment</th>
+              <th class="num">Start</th>
+              <th class="num">End</th>
+              <th class="num">Length</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .Analysis.Optimal.UnknownFragments}}
+            <tr>
+              <td class="mono">{{.Text}}</td>
+              <td class="num mono">{{.Start}}</td>
+              <td class="num mono">{{.End}}</td>
+              <td class="num mono">{{sub .End .Start}}</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div>
+      <h3 class="subhead">Diagnostic Span Breakdown</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Span</th>
+              <th>Type</th>
+              <th class="num">Start</th>
+              <th class="num">End</th>
+              <th class="num">Cost</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .Analysis.Optimal.DisplayChunks}}
+            <tr>
+              <td class="mono">{{if .Known}}<a href="/token?w={{urlquery .Text}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}</td>
+              <td>{{if .Known}}<span class="badge badge-ok">Token</span>{{else}}<span class="badge badge-warn">Unknown</span>{{end}}</td>
+              <td class="num mono">{{.Start}}</td>
+              <td class="num mono">{{.End}}</td>
+              <td class="num mono">{{if .Known}}{{fmtCost .Cost}}{{else}}&mdash;{{end}}</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {{end}}
+</div>
+
+{{if .HasAppraisal}}
+<div class="card appraisal-card">
+  <div class="page-head" style="margin-bottom: 8px;">
+    <h2>Retail Appraisal ({{.Appraisal.Domain}})</h2>
+    {{if .Appraisal.Estimate.ShowRange}}
+      <span class="badge badge-ok">{{.Appraisal.Estimate.Status}}</span>
+    {{else if .Appraisal.Estimate.Sufficient}}
+      <span class="badge badge-neutral">{{.Appraisal.Estimate.Status}}</span>
+    {{else}}
+      <span class="badge badge-warn">{{.Appraisal.Estimate.Status}}</span>
+    {{end}}
+  </div>
+
+  <p class="appraisal-note">{{.Appraisal.Estimate.StatusReason}}</p>
+
+  <div class="kpi-grid">
+    {{if .Appraisal.Estimate.ShowRange}}
+    <div class="kpi">
+      <div class="kpi-label">Weighted median</div>
+      <div class="kpi-val">{{fmtUSD .Appraisal.Estimate.WeightedMedian}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Retail range (IQR)</div>
+      <div class="kpi-val">{{fmtUSD .Appraisal.Estimate.RangeLow}} &ndash; {{fmtUSD .Appraisal.Estimate.RangeHigh}}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Strong comps</div>
+      <div class="kpi-val">{{.Appraisal.Estimate.StrongCompCount}} <span class="muted" style="font-size:12px;">({{.Appraisal.Estimate.TotalCompCount}} total)</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Price spread</div>
+      <div class="kpi-val">{{fmtFloat2 .Appraisal.Estimate.SpreadRatio}}x <span class="muted" style="font-size:12px;">(CV {{fmtFloat2 .Appraisal.Estimate.CoeffOfVariation}})</span></div>
+    </div>
+    {{else}}
+    <div class="kpi">
+      <div class="kpi-label">Market scope</div>
+      <div class="kpi-val">{{.Appraisal.Signals.Extension}} retail</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Pattern &amp; length</div>
+      <div class="kpi-val">{{.Appraisal.Signals.CharPattern}} <span class="muted" style="font-size:12px;">({{.Appraisal.Signals.Length}} chars)</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Strong comps</div>
+      <div class="kpi-val">{{.Appraisal.Estimate.StrongCompCount}} <span class="muted" style="font-size:12px;">({{fmtInt .Appraisal.SalesDatasetSize}} sales loaded)</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Parse coverage</div>
+      <div class="kpi-val">{{fmtPct .Appraisal.Signals.CoveragePct}}</div>
+    </div>
+    {{end}}
+  </div>
+
+  {{if gt (len .Appraisal.Signals.UnknownFragments) 0}}
+  <div class="alert alert-warn" style="margin-bottom: 14px;">
+    <strong>Uncovered spans:</strong>
+    {{range $i, $u := .Appraisal.Signals.UnknownFragments}}{{if gt $i 0}}, {{end}}<span class="mono">{{$u.Text}}</span> [{{$u.Start}}..{{$u.End}}){{end}}
+    &mdash; matched tokens remain searchable for partial comps.
+  </div>
+  {{end}}
+
+  {{if gt (len .Appraisal.Signals.TokenSignals) 0}}
+  <h3 class="subhead">Token Evidence &amp; Within-Length Signal Weights</h3>
+  <div tabindex="0" role="region" aria-labelledby="appraisal-tokens-caption" class="table-wrap">
+    <table>
+      <caption id="appraisal-tokens-caption" class="visually-hidden">TokenDB signals, within-length ranks, distinctiveness weights, and NameBio retail keyword evidence</caption>
+      <thead>
+        <tr>
+          <th scope="col">Token</th>
+          <th scope="col">Role &amp; Slot</th>
+          <th scope="col" class="num">Cost</th>
+          <th scope="col" class="num">Within-Len Rank</th>
+          <th scope="col" class="num">Signal Weight</th>
+          <th scope="col">NameBio RetailStats (Aggregate)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Appraisal.Signals.TokenSignals}}
+        {{$rk := index $.RetailByWord .Word}}
+        <tr>
+          <td class="mono"><a href="/token?w={{urlquery .Word}}">{{.Word}}</a></td>
+          <td>
+            <div class="label-inline">
+              <span class="badge {{if .IsGeneric}}badge-warn{{else}}badge-ok{{end}}">{{.Role}}</span>
+              <span class="mono muted">{{.PrimarySlot}}</span>
+            </div>
+          </td>
+          <td class="num mono">{{fmtCost .Cost}}</td>
+          <td class="num mono"><div class="label-inline label-inline-end"><span>{{fmtPct .WithinLengthPct}}</span><span class="label-meta">(med {{fmtCostF .LengthMedianCost}})</span></div></td>
+          <td class="num mono">
+            <div class="label-inline label-inline-end">
+              <span>{{fmtFloat2 .Distinctiveness}}</span>
+              {{if .IsGeneric}}<span class="badge badge-warn badge-sm">generic</span>{{end}}
+            </div>
+          </td>
+          <td class="mono">
+            {{if $.Appraisal.RetailStatsLoaded}}
+              {{if $rk.Found}}
+                <span>{{$rk.PrimarySlot}}: {{fmtInt $rk.SlotStats.SaleCount}} (avg {{fmtUSD $rk.SlotStats.PriceAvg}}, max {{fmtUSD $rk.SlotStats.PriceMax}})</span>
+                {{if gt $rk.ExactStats.SaleCount 0}}
+                  <span class="muted"> &middot; exact: {{fmtInt $rk.ExactStats.SaleCount}} (avg {{fmtUSD $rk.ExactStats.PriceAvg}})</span>
+                {{end}}
+              {{else}}
+                <span class="muted">No RetailStats match</span>
+              {{end}}
+            {{else}}
+              <span class="muted">RetailStats CSV not loaded</span>
+            {{end}}
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{end}}
+
+  <h3 class="subhead" style="margin-top: 18px;">Ranked Comparable Sales</h3>
+  {{if gt (len .Appraisal.RankedComps) 0}}
+  <div tabindex="0" role="region" aria-labelledby="appraisal-comps-caption" class="table-wrap">
+    <table>
+      <caption id="appraisal-comps-caption" class="visually-hidden">Ranked documented historical domain sales</caption>
+      <thead>
+        <tr>
+          <th scope="col">Domain</th>
+          <th scope="col" class="num">Price</th>
+          <th scope="col">Date</th>
+          <th scope="col">Venue</th>
+          <th scope="col" class="num">Similarity</th>
+          <th scope="col">Match Reason</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Appraisal.RankedComps}}
+        <tr {{if .IsStrongComp}}class="row-opt"{{end}}>
+          <td class="mono">
+            <div class="label-inline">
+              <a href="/parse?q={{urlquery .Domain}}">{{.Domain}}</a>
+              {{if .IsExactMatch}}<span class="badge badge-ok badge-sm">Exact</span>{{else if .IsVariantMatch}}<span class="badge badge-ok badge-sm">Variant</span>{{else if .IsStrongComp}}<span class="badge badge-neutral badge-sm">Strong</span>{{end}}
+            </div>
+          </td>
+          <td class="num mono">{{fmtUSD .Price}}</td>
+          <td class="mono">{{.Date}}</td>
+          <td>{{.Venue}} <span class="muted" style="font-size:12px;">({{.TxType}})</span></td>
+          <td class="num mono">{{fmtFloat2 .Similarity}}</td>
+          <td>{{.MatchReason}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="muted" style="margin: 6px 0 0;">
+    {{if eq .Appraisal.SalesDatasetSize 0}}
+      No historical individual sales dataset is loaded (start server with <span class="mono">--sales path/to/sales.csv</span> to rank documented sales).
+      Generated variants such as <span class="mono">{{if gt (len .Appraisal.Signals.PermutedVariants) 0}}{{index .Appraisal.Signals.PermutedVariants 0}}{{else}}permutations{{end}}</span> become price comps only when backed by a documented sale.
+    {{else}}
+      No documented sales matched this name's tokens or structural profile.
+    {{end}}
+  </p>
+  {{end}}
+</div>
+{{end}}
+
+{{if gt (len .Analysis.DAG.Edges) 0}}
+<div class="card dag-card" id="segmentation-graph">
+  <div class="page-head" style="margin-bottom: 10px;">
+    <h2 id="dag-title">Segmentation Graph</h2>
+    <div class="dag-legend" aria-label="Graph legend">
+      <span class="dag-legend-item">
+        <span class="dag-swatch dag-swatch-opt" aria-hidden="true"></span>
+        <span>Optimal path</span>
+      </span>
+      {{if .Analysis.DAG.HasAlternatives}}
+      <span class="dag-legend-item">
+        <span class="dag-swatch dag-swatch-alt" aria-hidden="true"></span>
+        <span>Alternative paths</span>
+      </span>
+      {{end}}
+      <span class="page-meta">{{len .Analysis.DAG.Nodes}} boundaries &middot; {{len .Analysis.DAG.Edges}} edges</span>
+    </div>
+  </div>
+
+  {{if gt (len .Analysis.DAG.RankOptions) 1}}
+  <div class="dag-toolbar" role="group" aria-label="Highlight segmentation path by rank">
+    <span class="dag-toolbar-label">Path:</span>
+    <button type="button" class="dag-rank-btn active" data-rank-filter="all" aria-pressed="true">
+      All ({{len .Analysis.DAG.RankOptions}})
+    </button>
+    {{range .Analysis.DAG.RankOptions}}
+    <button type="button" class="dag-rank-btn" data-rank-filter="{{.Rank}}" aria-pressed="false" title="{{.Label}} ({{fmtCost64 .TotalCost}})">
+      #{{.Rank}} &middot; {{fmtCost64 .TotalCost}}{{if gt .DeltaCost 0}} <span class="dag-delta">(+{{fmtCost64 .DeltaCost}})</span>{{end}}
+    </button>
+    {{end}}
+  </div>
+  {{end}}
+
+  <figure class="dag-figure">
+    <div class="dag-wrap" tabindex="0" role="region" aria-labelledby="dag-title">
+      <svg class="dag-svg" width="{{.Analysis.DAG.Width}}" height="{{.Analysis.DAG.Height}}" viewBox="0 0 {{.Analysis.DAG.Width}} {{.Analysis.DAG.Height}}" role="group" aria-labelledby="dag-title">
+        <defs>
+          <marker id="arrow-opt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill="#1d5bd6"/>
+          </marker>
+          <marker id="arrow-alt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill="#0d6860"/>
+          </marker>
+        </defs>
+
+        <g class="dag-track" aria-hidden="true">
+          {{$trackY := .Analysis.DAG.SpanTrackY}}
+          {{$textY := .Analysis.DAG.SpanTextY}}
+          {{range .Analysis.DAG.Spans}}
+          <rect x="{{.X1}}" y="{{$trackY}}" width="{{.Width}}" height="22" class="dag-span-box"/>
+          <text x="{{.MidX}}" y="{{$textY}}" text-anchor="middle" class="dag-span-text">{{.Text}}</text>
+          {{end}}
+          {{range .Analysis.DAG.Nodes}}
+          <line x1="{{.X}}" y1="{{.Y}}" x2="{{.X}}" y2="{{$trackY}}" class="dag-drop-line {{if .IsOptimal}}opt{{end}}"/>
+          {{end}}
+        </g>
+
+        <g class="dag-edges">
+          {{range .Analysis.DAG.Edges}}
+          {{if not .IsOptimal}}
+          <path d="{{.PathD}}" class="dag-edge-path alt" data-ranks="{{.RanksAttr}}" marker-end="url(#arrow-alt)"/>
+          {{end}}
+          {{end}}
+          {{range .Analysis.DAG.Edges}}
+          {{if .IsOptimal}}
+          <path d="{{.PathD}}" class="dag-edge-path opt" data-ranks="{{.RanksAttr}}" marker-end="url(#arrow-opt)"/>
+          {{end}}
+          {{end}}
+        </g>
+
+        <g class="dag-pills">
+          {{range .Analysis.DAG.Edges}}
+          {{if not .IsOptimal}}
+          <a href="/token?w={{urlquery .Word}}" class="dag-pill-link alt" data-ranks="{{.RanksAttr}}"
+             data-word="{{.Word}}" data-cost="{{fmtCost .Cost}}" data-start="{{.Start}}" data-end="{{.End}}"
+             aria-label="{{.Word}}, alternative path, cost {{fmtCost .Cost}}, positions {{.Start}} to {{.End}}">
+            <rect x="{{.PillX}}" y="{{.PillY}}" width="{{.PillW}}" height="{{.PillH}}" rx="12" class="dag-pill-rect alt"/>
+            <text x="{{.LabelX}}" y="{{.LabelY}}" text-anchor="middle" class="dag-label alt">{{.Word}} &middot; {{.CostLabel}}</text>
+          </a>
+          {{end}}
+          {{end}}
+          {{range .Analysis.DAG.Edges}}
+          {{if .IsOptimal}}
+          <a href="/token?w={{urlquery .Word}}" class="dag-pill-link opt" data-ranks="{{.RanksAttr}}"
+             data-word="{{.Word}}" data-cost="{{fmtCost .Cost}}" data-start="{{.Start}}" data-end="{{.End}}"
+             aria-label="{{.Word}}, optimal path, cost {{fmtCost .Cost}}, positions {{.Start}} to {{.End}}">
+            <rect x="{{.PillX}}" y="{{.PillY}}" width="{{.PillW}}" height="{{.PillH}}" rx="12" class="dag-pill-rect opt"/>
+            <text x="{{.LabelX}}" y="{{.LabelY}}" text-anchor="middle" class="dag-label opt">{{.Word}} &middot; {{.CostLabel}}</text>
+          </a>
+          {{end}}
+          {{end}}
+        </g>
+
+        <g class="dag-nodes" aria-hidden="true">
+          {{range .Analysis.DAG.Nodes}}
+          <g class="dag-node-group" data-ranks="{{.RanksAttr}}">
+            <circle cx="{{.X}}" cy="{{.Y}}" r="{{$.Analysis.DAG.NodeRadius}}"
+                    class="dag-node-circle {{if .IsOptimal}}opt{{end}} {{if or .IsStart .IsEnd}}terminal{{end}}"/>
+            <text x="{{.X}}" y="{{.Y}}" dy="4" text-anchor="middle" class="dag-node-text">{{.Pos}}</text>
+          </g>
+          {{end}}
+        </g>
+      </svg>
+    </div>
+    <figcaption class="dag-status" id="dag-status" aria-live="polite">
+      Click any token pill to inspect token statistics{{if gt (len .Analysis.DAG.RankOptions) 1}}, or select a rank above to isolate its path{{end}}.
+    </figcaption>
+  </figure>
+</div>
+<script>
+(() => {
+  const card = document.getElementById('segmentation-graph');
+  if (!card) return;
+  const statusEl = document.getElementById('dag-status');
+  const defaultStatus = statusEl ? statusEl.textContent.trim() : '';
+  const rankBtns = Array.from(card.querySelectorAll('.dag-rank-btn'));
+  const pathEls = Array.from(card.querySelectorAll('.dag-edge-path, .dag-pill-link, .dag-node-group'));
+  const pillLinks = Array.from(card.querySelectorAll('.dag-pill-link'));
+  const tableRows = Array.from(document.querySelectorAll('tr[data-interp-rank]'));
+  let lockedRank = 'all';
+
+  function hasRank(el, rank) {
+    if (rank === 'all') return true;
+    const ranks = (el.dataset.ranks || '').split(',');
+    return ranks.includes(rank);
+  }
+
+  function applyRankHighlight(rank) {
+    for (const el of pathEls) {
+      if (rank === 'all') {
+        el.classList.remove('is-dimmed', 'is-highlighted');
+      } else if (hasRank(el, rank)) {
+        el.classList.add('is-highlighted');
+        el.classList.remove('is-dimmed');
+      } else {
+        el.classList.add('is-dimmed');
+        el.classList.remove('is-highlighted');
+      }
+    }
+    for (const row of tableRows) {
+      row.classList.toggle('dag-row-active', rank !== 'all' && row.dataset.interpRank === rank);
+    }
+  }
+
+  function setLockedRank(rank) {
+    lockedRank = rank;
+    for (const btn of rankBtns) {
+      const isActive = btn.dataset.rankFilter === rank;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    }
+    applyRankHighlight(rank);
+    if (statusEl) {
+      if (rank === 'all') {
+        statusEl.textContent = defaultStatus;
+      } else {
+        const activeBtn = rankBtns.find(b => b.dataset.rankFilter === rank);
+        const pathTitle = activeBtn ? activeBtn.getAttribute('title') : '';
+        statusEl.textContent = pathTitle ? ('Showing Rank #' + rank + ': ' + pathTitle) : ('Showing Rank #' + rank);
+      }
+    }
+  }
+
+  for (const btn of rankBtns) {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.rankFilter;
+      if (target !== 'all' && target === lockedRank) {
+        setLockedRank('all');
+      } else {
+        setLockedRank(target);
+      }
+    });
+    btn.addEventListener('mouseenter', () => {
+      if (lockedRank === 'all') applyRankHighlight(btn.dataset.rankFilter);
+    });
+    btn.addEventListener('mouseleave', () => {
+      if (lockedRank === 'all') applyRankHighlight('all');
+    });
+  }
+
+  for (const link of pillLinks) {
+    const showEdgeInfo = () => {
+      const ranks = (link.dataset.ranks || '').split(',').filter(Boolean).map(r => '#' + r).join(', ');
+      if (statusEl) {
+        statusEl.textContent = link.dataset.word + ' [' + link.dataset.start + '..' + link.dataset.end + ') · cost ' + link.dataset.cost + (ranks ? ' · paths ' + ranks : '');
+      }
+      if (lockedRank === 'all') {
+        const rankList = (link.dataset.ranks || '').split(',');
+        for (const el of pathEls) {
+          const elRanks = (el.dataset.ranks || '').split(',');
+          const sharesRank = rankList.some(r => r && elRanks.includes(r));
+          el.classList.toggle('is-highlighted', sharesRank);
+          el.classList.toggle('is-dimmed', !sharesRank);
+        }
+      }
+    };
+    const clearEdgeInfo = () => {
+      if (lockedRank === 'all') {
+        applyRankHighlight('all');
+        if (statusEl) statusEl.textContent = defaultStatus;
+      } else {
+        setLockedRank(lockedRank);
+      }
+    };
+    link.addEventListener('mouseenter', showEdgeInfo);
+    link.addEventListener('focus', showEdgeInfo);
+    link.addEventListener('mouseleave', clearEdgeInfo);
+    link.addEventListener('blur', clearEdgeInfo);
+  }
+
+  for (const row of tableRows) {
+    const r = row.dataset.interpRank;
+    row.addEventListener('mouseenter', () => {
+      if (lockedRank === 'all') applyRankHighlight(r);
+    });
+    row.addEventListener('mouseleave', () => {
+      if (lockedRank === 'all') applyRankHighlight('all');
+    });
+  }
+})();
+</script>
+{{end}}
+
+{{if gt (len .Analysis.RecognizedTokens) 0}}
+<div class="card">
+  <div class="page-head" style="margin-bottom: 10px;">
+    <h2>Recognized Tokens</h2>
+    <span class="page-meta">Click any token for individual statistics and related entries</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Token</th>
+          <th class="num">Cost</th>
+          <th class="num">Length</th>
+          <th class="num">Cost percentile</th>
+          <th>Interpretation</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Analysis.RecognizedTokens}}
+        <tr>
+          <td class="mono"><a href="/token?w={{urlquery .Word}}">{{.Word}}</a></td>
+          <td class="num mono"><div class="label-inline label-inline-end"><span>{{fmtCost .Cost}}</span><span class="label-meta">({{.Cost}})</span></div></td>
+          <td class="num mono">{{.Length}}</td>
+          <td class="num mono">{{fmtPct .CostPercentile}}</td>
+          <td><span class="badge {{if eq .Role "Component"}}badge-ok{{else}}badge-neutral{{end}}">{{.Role}}</span></td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}
+
+{{if gt (len .Analysis.ComparableNames) 0}}
+<div class="card">
+  <div class="page-head" style="margin-bottom: 10px;">
+    <h2>Comparable Name Discovery</h2>
+    <span class="page-meta">Structurally related lexicon entries &amp; component reorderings &middot; <a href="/delegations?q={{urlquery .Analysis.Optimal.Result.Input}}">Open in Delegation Explorer &rarr;</a></span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Shared component</th>
+          <th>Relationship</th>
+          <th>Token order</th>
+          <th class="num">Cost</th>
+          <th class="num">Percentile</th>
+          <th>Delegated zones</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Analysis.ComparableNames}}
+        <tr>
+          <td class="mono">
+            {{if .InLexicon}}
+              <a href="/parse?q={{urlquery .Name}}">{{.Name}}</a>
+            {{else}}
+              <div class="label-inline"><span>{{.Name}}</span><span class="badge badge-warn badge-sm">Candidate</span></div>
+            {{end}}
+          </td>
+          <td class="mono">{{join .SharedComponents ", "}}</td>
+          <td>{{.Relationship}}</td>
+          <td class="muted">{{.TokenOrder}}</td>
+          <td class="num mono">{{if .InLexicon}}{{fmtCost .Cost}}{{else}}&mdash;{{end}}</td>
+          <td class="num mono">{{if .InLexicon}}{{fmtPct .CostPercentile}}{{else}}&mdash;{{end}}</td>
+          <td>{{template "delegation_zones_cell" .Delegation}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}
+{{if gt (len .Analysis.ExtendedCandidates) 0}}
+<div class="card">
+  <div class="page-head" style="margin-bottom: 10px;">
+    <h2>Extended Discovery Mechanisms</h2>
+    <span class="page-meta">Permutation, substitution, insertion, removal &amp; recursive splits</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Mechanism</th>
+          <th>Source</th>
+          <th>Candidate</th>
+          <th class="num">Estimated seg. cost</th>
+          <th class="num">Observed compound cost</th>
+          <th>Delegated zones</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Analysis.ExtendedCandidates}}
+        <tr>
+          <td><span class="badge badge-neutral">{{.Mechanism}}</span></td>
+          <td class="mono muted">{{.Source}}</td>
+          <td class="mono">
+            {{if .Exists}}
+              <a href="/parse?q={{urlquery .Candidate}}">{{.Candidate}}</a>
+            {{else}}
+              <div class="label-inline"><a href="/parse?q={{urlquery .Candidate}}">{{.Candidate}}</a><span class="badge badge-warn badge-sm">Generated</span></div>
+            {{end}}
+          </td>
+          <td class="num mono">{{fmtCost64 .EstimatedCost}}</td>
+          <td class="num mono">{{if .Exists}}{{fmtCost .ObservedCost}}{{else}}<span class="muted">Unknown until observed</span>{{end}}</td>
+          <td>{{template "delegation_zones_cell" .Delegation}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{end}}
+{{end}}
+{{end}}

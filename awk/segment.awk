@@ -25,43 +25,71 @@ function _vit_seg(s,    ascii, n, cps, off, i, j, lo,
         return
     }
 
+    min_oov = min_wlen >= 2 ? min_wlen : 1
     cost[0] = 0
-    oov_min = oov_prev = 0
+    reach[0] = 1
+    is_known[0] = 0
+    oov_valid = 0
+    oov_min = 0
+    oov_prev = 0
 
-    # Forward dynamic programming.
+    # Forward dynamic programming (OOV transitions enforce span length >= min_oov).
     for (i = 1; i <= n; i++) {
-        best = oov_min + i * oov_char + oov_const
-        prev = oov_prev
-        known = 0
-
-        lo = i > max_wlen ? i - max_wlen : 0
-
-        for (j = lo; j < i; j++) {
-            w = ascii \
-                ? substr(s, j + 1, i - j) \
-                : substr(s, off[j] + 1, off[i] - off[j])
-
-            if (!(w in wc)) continue
-
-            v = cost[j] + wc[w] + split_pen
-
-            if (v < best) {
-                best = v
-                prev = j
-                known = 1
+        if (i >= min_oov) {
+            cj = i - min_oov
+            if (cj == 0) {
+                if (!oov_valid || 0 < oov_min) {
+                    oov_min = 0
+                    oov_prev = 0
+                    oov_valid = 1
+                }
+            } else if (reach[cj] && is_known[cj]) {
+                v = cost[cj] - cj * oov_char
+                if (!oov_valid || v < oov_min) {
+                    oov_min = v
+                    oov_prev = cj
+                    oov_valid = 1
+                }
             }
         }
 
+        has_best = 0
+        best = 0
+        prev = 0
+        known = 0
+        if (oov_valid) {
+            best = oov_min + i * oov_char + oov_const
+            prev = oov_prev
+            has_best = 1
+        }
+
+        if (i >= min_wlen) {
+            lo = i > max_wlen ? i - max_wlen : 0
+            hi = i - min_wlen
+
+            for (j = lo; j <= hi; j++) {
+                if (!reach[j]) continue
+                w = ascii \
+                    ? substr(s, j + 1, i - j) \
+                    : substr(s, off[j] + 1, off[i] - off[j])
+
+                if (!(w in wc)) continue
+
+                v = cost[j] + wc[w] + split_pen
+
+                if (!has_best || v < best) {
+                    best = v
+                    prev = j
+                    known = 1
+                    has_best = 1
+                }
+            }
+        }
+
+        reach[i] = has_best
         cost[i] = best
         back[i] = prev
         is_known[i] = known
-
-        # Maintain the minimum OOV prefix cost.
-        v = best - i * oov_char
-        if (v < oov_min) {
-            oov_min = v
-            oov_prev = i
-        }
     }
 
     # Backtracking.

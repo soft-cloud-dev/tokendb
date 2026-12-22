@@ -231,25 +231,52 @@ static size_t vit_segment_top1_fast(const vit_lexicon_t *lex, const vit_params_t
     tcost[0] = 0u;
     is_known[0] = 0u;
 
-    /* oov_min tracks min over j in {0 or known-ending j}:
+    /* oov_min tracks min over valid j <= i - min_oov_len (0 or known-ending j):
        cost[j] + (j>0 ? split_pen : 0) + oov_base - j * oov_char */
-    int64_t oov_min = (int64_t)p->oov_base_milli;
-    uint16_t oov_prev = 0u;
-
+    const uint32_t INF = UINT32_MAX / 2u;
     uint32_t min_w = p->min_word_len;
+    uint32_t min_oov = (min_w >= 2u) ? min_w : 1u;
     uint32_t max_w = lex->max_wlen;
+    int64_t oov_min = 0;
+    uint16_t oov_prev = 0u;
+    bool oov_valid = false;
 
     for (size_t i = 1; i <= n; i++) {
-        int64_t best64 = oov_min + (int64_t)i * (int64_t)p->oov_char_milli;
-        uint32_t best = (best64 < 0) ? 0u : (uint32_t)best64;
-        uint16_t prev = oov_prev;
+        if (i >= min_oov) {
+            size_t cj = i - min_oov;
+            if (cj == 0u) {
+                int64_t vo0 = (int64_t)p->oov_base_milli;
+                if (!oov_valid || vo0 < oov_min) {
+                    oov_min = vo0;
+                    oov_prev = 0u;
+                    oov_valid = true;
+                }
+            } else if (is_known[cj] && cost[cj] < INF) {
+                int64_t vo = (int64_t)cost[cj] + (int64_t)p->split_pen_milli +
+                             (int64_t)p->oov_base_milli - (int64_t)cj * (int64_t)p->oov_char_milli;
+                if (!oov_valid || vo < oov_min) {
+                    oov_min = vo;
+                    oov_prev = (uint16_t)cj;
+                    oov_valid = true;
+                }
+            }
+        }
+
+        uint32_t best = INF;
+        uint16_t prev = 0u;
         uint16_t tc = 0u;
         uint8_t known = 0u;
+        if (oov_valid) {
+            int64_t best64 = oov_min + (int64_t)i * (int64_t)p->oov_char_milli;
+            best = (best64 < 0) ? 0u : (uint32_t)best64;
+            prev = oov_prev;
+        }
 
         if (i >= min_w) {
             size_t lo = (i > max_w) ? (i - max_w) : 0u;
             size_t hi = i - min_w;
             for (size_t j = lo; j <= hi; j++) {
+                if (j > 0u && cost[j] >= INF) continue;
                 int32_t wc = vit_lexicon_lookup(lex, s + boff[j], (size_t)(boff[i] - boff[j]));
                 if (wc < 0) continue;
                 uint32_t v = cost[j] + (uint32_t)wc +
@@ -268,15 +295,6 @@ static size_t vit_segment_top1_fast(const vit_lexicon_t *lex, const vit_params_t
         back[i] = prev;
         tcost[i] = tc;
         is_known[i] = known;
-
-        if (known) {
-            int64_t vo = (int64_t)best + (int64_t)p->split_pen_milli +
-                         (int64_t)p->oov_base_milli - (int64_t)i * (int64_t)p->oov_char_milli;
-            if (vo < oov_min) {
-                oov_min = vo;
-                oov_prev = (uint16_t)i;
-            }
-        }
     }
 
     vit_segment_t rev[VIT_MAX_CPS];
@@ -357,15 +375,36 @@ size_t vit_segment_topk(const vit_lexicon_t *lex, const vit_params_t *p,
     counts[0] = 1u;
 
     oov_cand_t oov_best[VIT_MAX_K];
-    uint8_t oov_cnt = 1u;
-    oov_best[0].key = (int64_t)p->oov_base_milli;
-    oov_best[0].pos = 0u;
-    oov_best[0].rank = 0u;
+    uint8_t oov_cnt = 0u;
 
     uint32_t min_w = p->min_word_len;
+    uint32_t min_oov = (min_w >= 2u) ? min_w : 1u;
     uint32_t max_w = lex->max_wlen;
 
     for (size_t i = 1; i <= n; i++) {
+        /* 0. Delay-push candidate OOV start positions cj = i - min_oov so OOV spans satisfy len >= min_oov */
+        if (i >= min_oov) {
+            size_t cj = i - min_oov;
+            if (cj == 0u) {
+                oov_cand_t oc;
+                oc.key = (int64_t)p->oov_base_milli;
+                oc.pos = 0u;
+                oc.rank = 0u;
+                insert_oov_cand(oov_best, &oov_cnt, K, oc);
+            } else {
+                const dp_node_t *row_c = &DP_AT(cj, 0);
+                for (uint8_t r = 0; r < counts[cj]; r++) {
+                    if (!row_c[r].is_known) continue;
+                    oov_cand_t oc;
+                    oc.key = (int64_t)row_c[r].cost + (int64_t)p->split_pen_milli +
+                             (int64_t)p->oov_base_milli - (int64_t)cj * (int64_t)p->oov_char_milli;
+                    oc.pos = (uint16_t)cj;
+                    oc.rank = r;
+                    insert_oov_cand(oov_best, &oov_cnt, K, oc);
+                }
+            }
+        }
+
         dp_node_t *row_i = &DP_AT(i, 0);
         /* 1. OOV transitions from top-K valid OOV prefixes */
         for (uint8_t oc = 0; oc < oov_cnt; oc++) {
@@ -384,6 +423,7 @@ size_t vit_segment_topk(const vit_lexicon_t *lex, const vit_params_t *p,
             size_t lo = (i > max_w) ? (i - max_w) : 0u;
             size_t hi = i - min_w;
             for (size_t j = lo; j <= hi; j++) {
+                if (counts[j] == 0u) continue;
                 int32_t wc = vit_lexicon_lookup(lex, s + boff[j], (size_t)(boff[i] - boff[j]));
                 if (wc < 0) continue;
                 uint32_t edge = (uint32_t)wc +
@@ -400,17 +440,6 @@ size_t vit_segment_topk(const vit_lexicon_t *lex, const vit_params_t *p,
                     insert_dp_node(row_i, &counts[i], K, cand);
                 }
             }
-        }
-
-        /* 3. Push known-ending paths at i into oov_best */
-        for (uint8_t r = 0; r < counts[i]; r++) {
-            if (!row_i[r].is_known) continue;
-            oov_cand_t oc;
-            oc.key = (int64_t)row_i[r].cost + (int64_t)p->split_pen_milli +
-                     (int64_t)p->oov_base_milli - (int64_t)i * (int64_t)p->oov_char_milli;
-            oc.pos = (uint16_t)i;
-            oc.rank = r;
-            insert_oov_cand(oov_best, &oov_cnt, K, oc);
         }
     }
 

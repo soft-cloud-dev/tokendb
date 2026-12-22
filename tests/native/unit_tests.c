@@ -203,8 +203,9 @@ static void enum_dfs(const vit_lexicon_t *lex, const vit_params_t *p,
     uint32_t bpen = (pos > 0) ? p->split_pen_milli : 0u;
     for (size_t nxt = pos + 1; nxt <= n; nxt++) {
         size_t slen = nxt - pos;
-        /* OOV transition (only if prev was NOT OOV, to forbid unmerged adjacent OOV spans) */
-        if (!prev_oov) {
+        /* OOV transition (only if prev was NOT OOV and span meets min_oov_len) */
+        size_t min_oov = (p->min_word_len >= 2u) ? p->min_word_len : 1u;
+        if (!prev_oov && slen >= min_oov) {
             ends[depth] = (uint16_t)nxt;
             known[depth] = 0;
             uint32_t oc = p->oov_base_milli + (uint32_t)slen * p->oov_char_milli;

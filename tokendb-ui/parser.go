@@ -25,6 +25,7 @@ type Segment struct {
 	Start int    `json:"start"`
 	End   int    `json:"end"`
 	Cost  uint16 `json:"cost"`
+	OOV   bool   `json:"oov,omitempty"`
 }
 
 // ParseResult holds the canonical optimal Viterbi segmentation output.
@@ -61,13 +62,19 @@ type ParseConfig struct {
 	MaxInputLen        int
 	SplitPenMilli      uint64
 	ShortPenMilli      uint64
+	OOVEnabled         bool
+	OOVBaseMilli       uint64
+	OOVCharMilli       uint64
+	MinOOVLen          int
 }
 
-// NormalizeParseProfile canonicalizes a scoring profile name ("unigram", "balanced", "boundary", "exact").
+// NormalizeParseProfile canonicalizes a scoring profile name ("unigram", "balanced", "balanced-oov", "boundary", "exact").
 func NormalizeParseProfile(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "balanced":
 		return "balanced"
+	case "balanced-oov", "oov", "viterbi":
+		return "balanced-oov"
 	case "boundary":
 		return "boundary"
 	case "exact":
@@ -77,7 +84,7 @@ func NormalizeParseProfile(raw string) string {
 	}
 }
 
-// ApplyParseProfile populates split/short penalties from a named scoring profile.
+// ApplyParseProfile populates split/short/OOV penalties from a named scoring profile.
 func ApplyParseProfile(cfg ParseConfig, profile string) ParseConfig {
 	p := NormalizeParseProfile(profile)
 	cfg.Profile = p
@@ -85,16 +92,27 @@ func ApplyParseProfile(cfg ParseConfig, profile string) ParseConfig {
 	case "balanced":
 		cfg.SplitPenMilli = 1000
 		cfg.ShortPenMilli = 0
+		cfg.OOVEnabled = false
+	case "balanced-oov":
+		cfg.SplitPenMilli = 1000
+		cfg.ShortPenMilli = 0
+		cfg.OOVEnabled = true
+		cfg.OOVBaseMilli = 8000
+		cfg.OOVCharMilli = 3000
+		cfg.MinOOVLen = 2
 	case "boundary":
 		cfg.SplitPenMilli = 2000
 		cfg.ShortPenMilli = 0
+		cfg.OOVEnabled = false
 	case "exact":
 		cfg.SplitPenMilli = 250
 		cfg.ShortPenMilli = 0
+		cfg.OOVEnabled = false
 	default:
 		cfg.Profile = "unigram"
 		cfg.SplitPenMilli = 0
 		cfg.ShortPenMilli = 0
+		cfg.OOVEnabled = false
 	}
 	return cfg
 }
@@ -433,12 +451,89 @@ func parseTopKSegments(lex *Lexicon, raw string, cfg ParseConfig) ([]RankedInter
 		maxWordLen = n
 	}
 
+	type oovCand struct {
+		key  int64
+		pos  int
+		path dpPath
+	}
+	var oovBest []oovCand
+	oovBase := cfg.OOVBaseMilli
+	oovChar := cfg.OOVCharMilli
+	minOOV := cfg.MinOOVLen
+	if cfg.OOVEnabled {
+		if oovBase == 0 {
+			oovBase = 8000
+		}
+		if oovChar == 0 {
+			oovChar = 3000
+		}
+		if minOOV <= 0 {
+			minOOV = 2
+		}
+	}
+
 	for j := 1; j <= n; j++ {
+		var cands []dpPath
+		if cfg.OOVEnabled {
+			if j >= minOOV {
+				cj := j - minOOV
+				if cj == 0 {
+					oovBest = append(oovBest, oovCand{
+						key:  int64(oovBase),
+						pos:  0,
+						path: dpPath{totalCost: 0, segments: nil},
+					})
+				} else {
+					for _, prefix := range dp[cj] {
+						if len(prefix.segments) == 0 || prefix.segments[len(prefix.segments)-1].OOV {
+							continue
+						}
+						key := int64(prefix.totalCost) + int64(cfg.SplitPenMilli) + int64(oovBase) - int64(cj)*int64(oovChar)
+						oovBest = append(oovBest, oovCand{
+							key:  key,
+							pos:  cj,
+							path: prefix,
+						})
+					}
+				}
+				if len(oovBest) > k {
+					slices.SortFunc(oovBest, func(a, b oovCand) int {
+						if a.key != b.key {
+							if a.key < b.key {
+								return -1
+							}
+							return 1
+						}
+						return a.pos - b.pos
+					})
+					oovBest = oovBest[:k]
+				}
+			}
+			for _, oc := range oovBest {
+				c64 := oc.key + int64(j)*int64(oovChar)
+				if c64 < 0 {
+					c64 = 0
+				}
+				segs := make([]Segment, len(oc.path.segments)+1)
+				copy(segs, oc.path.segments)
+				segs[len(oc.path.segments)] = Segment{
+					Word:  s[oc.pos:j],
+					Start: oc.pos,
+					End:   j,
+					Cost:  0,
+					OOV:   true,
+				}
+				cands = append(cands, dpPath{
+					totalCost: uint64(c64),
+					segments:  segs,
+				})
+			}
+		}
+
 		lo := 0
 		if j > maxWordLen {
 			lo = j - maxWordLen
 		}
-		var cands []dpPath
 		for i := lo; i < j; i++ {
 			if len(dp[i]) == 0 {
 				continue
@@ -527,24 +622,80 @@ func AnalyzeParseTopK(lex *Lexicon, stats *Statistics, raw string, cfg ParseConf
 	}
 	parseDur := time.Since(startTime)
 
-	var res ParseResult
+	var optAnalysis ParseAnalysis
 	if len(interps) > 0 {
-		res = ParseResult{
-			Input:     normalized,
-			Segments:  interps[0].Segments,
-			TotalCost: interps[0].TotalCost,
-			Complete:  true,
+		hasOOV := false
+		for _, seg := range interps[0].Segments {
+			if seg.OOV {
+				hasOOV = true
+				break
+			}
+		}
+		if hasOOV {
+			knownSegs := make([]Segment, 0, len(interps[0].Segments))
+			displayChunks := make([]DisplayChunk, 0, len(interps[0].Segments))
+			unknowns := make([]UnknownFragment, 0)
+			covered := 0
+			for _, seg := range interps[0].Segments {
+				if seg.OOV {
+					unknowns = append(unknowns, UnknownFragment{
+						Text:  seg.Word,
+						Start: seg.Start,
+						End:   seg.End,
+					})
+					displayChunks = append(displayChunks, DisplayChunk{
+						Text:  seg.Word,
+						Start: seg.Start,
+						End:   seg.End,
+						Known: false,
+					})
+				} else {
+					knownSegs = append(knownSegs, seg)
+					covered += len(seg.Word)
+					displayChunks = append(displayChunks, DisplayChunk{
+						Text:  seg.Word,
+						Start: seg.Start,
+						End:   seg.End,
+						Cost:  seg.Cost,
+						Known: true,
+					})
+				}
+			}
+			covPct := 0.0
+			if len(normalized) > 0 {
+				covPct = float64(covered) * 100.0 / float64(len(normalized))
+			}
+			optAnalysis = ParseAnalysis{
+				Result: ParseResult{
+					Input:     normalized,
+					Segments:  knownSegs,
+					TotalCost: interps[0].TotalCost,
+					Complete:  false,
+				},
+				CoveragePct:      covPct,
+				CoveredChars:     covered,
+				UnknownFragments: unknowns,
+				DisplayChunks:    displayChunks,
+				Duration:         parseDur,
+			}
+		} else {
+			res := ParseResult{
+				Input:     normalized,
+				Segments:  interps[0].Segments,
+				TotalCost: interps[0].TotalCost,
+				Complete:  true,
+			}
+			optAnalysis = buildParseAnalysis(lex, res, parseDur)
 		}
 	} else {
-		res = ParseResult{
+		res := ParseResult{
 			Input:     normalized,
 			Segments:  []Segment{},
 			TotalCost: 0,
 			Complete:  false,
 		}
+		optAnalysis = buildParseAnalysis(lex, res, parseDur)
 	}
-
-	optAnalysis := buildParseAnalysis(lex, res, parseDur)
 	recognized := buildRecognizedTokens(normalized, interps, stats)
 	comparable := DiscoverComparableNames(lex, stats, normalized, interps, 24)
 	extended := GenerateExtendedCandidates(lex, normalized, interps, 20)
@@ -701,6 +852,9 @@ func buildRecognizedTokens(input string, interps []RankedInterpretation, stats *
 
 	for _, interp := range interps {
 		for _, seg := range interp.Segments {
+			if seg.OOV {
+				continue
+			}
 			allSpans[span{seg.Start, seg.End}] = struct{}{}
 			if _, ok := seenWord[seg.Word]; !ok {
 				seenWord[seg.Word] = struct{}{}
@@ -713,6 +867,9 @@ func buildRecognizedTokens(input string, interps []RankedInterpretation, stats *
 	wordSpans := make(map[string][]span)
 	for _, interp := range interps {
 		for _, seg := range interp.Segments {
+			if seg.OOV {
+				continue
+			}
 			wordSpans[seg.Word] = append(wordSpans[seg.Word], span{seg.Start, seg.End})
 		}
 	}
